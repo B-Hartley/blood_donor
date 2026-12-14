@@ -1,6 +1,16 @@
 # Changelog
 
-## 1.5.1 — prepared, not yet released
+## 1.5.2 — prepared, not yet released
+
+- Preserve the legacy confirmed-booking message alongside the structured status,
+  so existing notification automations continue to distinguish booked and unbooked
+  appointments.
+- Run a fresh static security scan and dependency advisory audit in CI. Retain the
+  complete report and fail on skipped scans or unreviewed findings. The four
+  previously reviewed orjson metadata findings are accepted only on the exact
+  reviewed versions with the Home Assistant runtime replacement verified.
+
+## 1.5.1 — merged, superseded
 
 - Persist a private write-ahead booking safety record across restart/reload.
 - Block new booking submissions when the safety record cannot be read or saved.

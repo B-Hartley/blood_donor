@@ -306,6 +306,9 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.call("book_appointment", self.booking_data())
                 self.assertEqual(result["status"], status)
                 self.assertEqual(result["success"], status == "confirmed")
+                self.assertEqual(
+                    "booked successfully" in result["message"], status == "confirmed"
+                )
                 self.assertNotIn(secret, str(result))
                 self.assertNotIn(secret, self.notify.call_args.args[1])
         with self.assertRaisesRegex(HomeAssistantError, "outcome is unknown"):
@@ -320,6 +323,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call("book_appointment", self.booking_data())
         self.assertTrue(result["success"])
         self.assertEqual(result["status"], "confirmed")
+        self.assertIn("booked successfully", result["message"])
         self.assertIn("could not yet be refreshed", result["message"])
         self.assertNotIn("PRIVATE_REFRESH_BODY", str(result))
 

@@ -110,6 +110,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
                 response = await self.call(auto_book=value)
                 self.assertEqual(response["status"], "preview")
                 self.assertTrue(response["success"])
+                self.assertNotIn("booked successfully", response["message"])
         response = await self.call()
         self.assertEqual(response["appointment"]["date"], "2026-12-16")
         self.api.book_appointment.assert_not_awaited()
@@ -117,6 +118,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_true_is_explicit_and_booking_uses_the_shared_api(self):
         response = await self.call(auto_book=True)
         self.assertEqual(response["status"], "confirmed")
+        self.assertIn("booked successfully", response["message"])
         self.api.book_appointment.assert_awaited_once_with(
             session_id="session",
             session_date="2026-12-16T00:00:00",
@@ -240,6 +242,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         response = await self.call(auto_book=True)
         self.assertEqual(response["status"], "unknown")
         self.assertFalse(response["success"])
+        self.assertNotIn("booked successfully", response["message"])
         self.assertIn("Check your account", response["message"])
         self.assertNotIn("try again later", response["message"].lower())
         self.assertNotIn("PRIVATE_BODY_SECRET", str(response))

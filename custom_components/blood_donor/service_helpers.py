@@ -236,7 +236,7 @@ def booking_response(
 ) -> dict[str, Any]:
     """Expose the three booking outcomes without copying a raw provider body."""
     messages = {
-        "confirmed": "The appointment booking is confirmed.",
+        "confirmed": "Appointment booked successfully",
         "rejected": "The booking was not accepted. Check the selected slot and your account on blood.co.uk.",
         "unknown": "The booking outcome is unknown. Check your account on blood.co.uk before any further booking attempt.",
     }
