@@ -1,0 +1,26 @@
+name: Compatibility tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        homeassistant: ["2025.1.0", "2026.12.2"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile integration and run tests with Home Assistant
+        env:
+          HA_VERSION: ${{ matrix.homeassistant }}
+        run: |
+          docker run --rm --entrypoint /bin/sh \
+            -v "$GITHUB_WORKSPACE:/work" -w /work \
+            "ghcr.io/home-assistant/home-assistant:$HA_VERSION" \
+            -c 'python3 -m py_compile custom_components/blood_donor/*.py && python3 -m unittest discover -s tests -v'
