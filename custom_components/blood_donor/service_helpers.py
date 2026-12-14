@@ -25,6 +25,7 @@ from homeassistant.helpers import config_validation as cv
 from .api import (
     AuthenticationError,
     BloodDonorError,
+    BookingEligibilityError,
     BookingStorageError,
     CannotConnect,
     InvalidResponse,
@@ -168,6 +169,8 @@ def api_error_message(error: Exception) -> str:
     """Map error types to fixed text, never to the upstream body or exception text."""
     if isinstance(error, AuthenticationError):
         return "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
+    if isinstance(error, BookingEligibilityError):
+        return error.message
     if isinstance(error, BookingStorageError):
         return "Blood Donor booking safety record unavailable. No new booking request was sent."
     if isinstance(error, RateLimited):
@@ -236,7 +239,7 @@ def booking_response(
 ) -> dict[str, Any]:
     """Expose the three booking outcomes without copying a raw provider body."""
     messages = {
-        "confirmed": "The appointment booking is confirmed.",
+        "confirmed": "Appointment booked successfully",
         "rejected": "The booking was not accepted. Check the selected slot and your account on blood.co.uk.",
         "unknown": "The booking outcome is unknown. Check your account on blood.co.uk before any further booking attempt.",
     }

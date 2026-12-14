@@ -56,7 +56,7 @@ managed by Home Assistant still require ongoing maintenance.
 - [Normalization](../custom_components/blood_donor/utils.py), [appointment tests](../tests/test_appointments.py) and [entity/calendar tests](../tests/test_entities.py).
 - [Compatibility and coverage gates](../.github/workflows/compatibility.yaml) and [security verification](audit/security-2026-12-14.md).
 
-The prepared 1.5.0 change passes 140 tests on HA 2026.12.2 and 113 portable tests on
-HA 2025.1.0. Combined statement/branch coverage is approximately 93%; configuration
-flow coverage is 100%. These local results complement, rather than replace, the
-pull request's exact-commit GitHub validation jobs.
+The merged 1.5.1 candidate passed 148 tests and 171 subtests, with 121 portable
+regressions on each supported baseline, 92% combined coverage and 100% config-flow
+coverage. Review the exact-commit CI results for subsequent candidates, including
+the fresh static-analysis and dependency-advisory gates.

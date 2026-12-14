@@ -39,7 +39,7 @@ supported.
 
 ### Updating from 1.4.x
 
-The 1.5.1 changes retain the donor-based entity unique IDs and existing registered
+The 1.5.3 changes retain the donor-based entity unique IDs and existing registered
 entity IDs. Legacy entries acquire their verified account identity on their first
 successful refresh. A duplicate entry for the same donor is rejected rather than
 silently sharing entities. If duplicates already exist, retain the entry used by
@@ -167,7 +167,8 @@ or a calculated medical donation interval. No appointment is invented as a fallb
 when history is missing. Future and cancelled appointments are not treated as
 completed donations. Automatic booking is blocked if the information needed to
 apply the requested spacing or the provider's eligibility date is unavailable.
-A preview can explain those limitations without booking. Set the preference to
+These same constraints are checked again against the final account read under the
+booking lock, so a change during the search stops the submission. A preview can explain those limitations without booking. Set the preference to
 zero only if you intentionally do not want it applied; provider eligibility is
 still required for automatic booking. The official service remains responsible
 for accepting an appointment and determining donation eligibility.
@@ -189,7 +190,9 @@ Booking responses include `config_entry_id`, `success`, `status`, `message`,
 does not consume a response, rejected or unknown booking outcomes raise an error
 after showing the notification. When using `response_variable`, inspect `success`
 and `status` before subsequent actions. Preview success describes a found candidate,
-not a confirmed booking.
+not a confirmed booking. For compatibility, confirmed bookings retain the legacy
+phrase `Appointment booked successfully`; new automations should use
+`status: confirmed` rather than matching human-readable messages.
 
 Identical concurrent bookings share a result. Before sending a booking POST, the
 integration writes a private, atomic safety record for the selected account and
@@ -254,10 +257,12 @@ Install `requirements_test.txt` in a Python 3.14 virtual environment and run:
 
 ```sh
 python -m py_compile custom_components/blood_donor/*.py
-ruff check custom_components tests
+ruff check custom_components tests scripts
 python -m coverage run -m pytest -q
 python -m coverage report
 python -m coverage report --include='*/config_flow.py' --fail-under=100
+python -m bandit -q -r custom_components/blood_donor
+python scripts/audit_dependencies.py
 ```
 
 Portable unit regressions also run with `python -m unittest discover -s tests -v`

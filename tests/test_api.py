@@ -18,6 +18,7 @@ from custom_components.blood_donor.api import (
     AuthenticationError,
     BloodDonorApi,
     BloodDonorError,
+    BookingEligibilityError,
     BookingStorageError,
     CannotConnect,
     InvalidResponse,
@@ -608,6 +609,74 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
                     await api.book_appointment(**BOOKING)
                 self.assertEqual(len(booking_calls(session)), 1)
                 self.assertEqual(session.request.await_count, 3)
+
+    async def test_automatic_booking_requires_fresh_provider_eligibility(self):
+        for eligibility in ({}, {"nextPossibleAppointmentDate": "2026-12-17"}):
+            with self.subTest(eligibility=eligibility):
+                api, session = client(
+                    Response(LOGIN), Response({**ACCOUNT, "eligibility": eligibility})
+                )
+                with self.assertRaises(BookingEligibilityError):
+                    await api.book_appointment(
+                        **BOOKING, min_days_from_last_appointment=0
+                    )
+                self.assertEqual(booking_calls(session), [])
+
+    async def test_automatic_booking_rechecks_personal_spacing_and_history(self):
+        completed = {
+            "status": "completed",
+            "session": {"sessionDate": "2026-12-10"},
+            "time": "T1255",
+        }
+        for history in ([], [completed], [{**completed, "status": "B"}]):
+            with self.subTest(history=history):
+                api, session = client(
+                    Response(LOGIN),
+                    Response(
+                        {
+                            **ACCOUNT,
+                            "eligibility": {"nextPossibleAppointmentDate": "2026-12-15"},
+                            "appointments": history,
+                        }
+                    ),
+                )
+                with self.assertRaises(BookingEligibilityError):
+                    await api.book_appointment(
+                        **BOOKING, min_days_from_last_appointment=14
+                    )
+                self.assertEqual(booking_calls(session), [])
+
+    async def test_fresh_eligibility_and_history_allow_automatic_booking(self):
+        api, session = client(
+            Response(LOGIN),
+            Response(
+                {
+                    **ACCOUNT,
+                    "eligibility": {"nextPossibleAppointmentDate": "2026-12-15"},
+                    "appointments": [
+                        {
+                            "status": "completed",
+                            "session": {"sessionDate": "2026-11-20"},
+                            "time": "T1255",
+                        }
+                    ],
+                }
+            ),
+            Response(APPOINTMENT),
+        )
+        result = await api.book_appointment(
+            **BOOKING, min_days_from_last_appointment=14
+        )
+        self.assertEqual(result.status, "confirmed")
+        self.assertEqual(len(booking_calls(session)), 1)
+
+    async def test_existing_confirmation_does_not_require_a_new_booking(self):
+        api, session = client(Response(LOGIN), account_with(APPOINTMENT))
+        result = await api.book_appointment(
+            **BOOKING, min_days_from_last_appointment=14
+        )
+        self.assertEqual(result.status, "confirmed")
+        self.assertEqual(booking_calls(session), [])
 
     async def test_preflight_failure_sends_no_booking(self):
         api, session = client(Response(LOGIN), TimeoutError())

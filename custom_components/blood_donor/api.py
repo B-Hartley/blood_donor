@@ -18,6 +18,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .booking_journal import BookingJournal, JournalUnavailable
+from .planning import planning_constraints
 from .utils import (
     appointment_is_active,
     appointment_is_cancelled,
@@ -58,6 +59,15 @@ class InvalidResponse(BloodDonorError):
     """The service returned an unusable response."""
 
     message = "The Blood Donor service returned an invalid response."
+
+
+class BookingEligibilityError(BloodDonorError):
+    """The final account read does not authorize the selected automatic booking."""
+
+    message = (
+        "Automatic booking stopped because current eligibility or donation "
+        "history does not support the selected date. No booking request was sent."
+    )
 
 
 class BookingStorageError(BloodDonorError):
@@ -475,11 +485,13 @@ class BloodDonorApi:
                 )
         return _UNKNOWN_BOOKING
 
-    async def _existing_booking(
-        self, payload: dict[str, str], previous: BookingResult | None
+    @staticmethod
+    def _existing_booking(
+        account: dict[str, Any],
+        payload: dict[str, str],
+        previous: BookingResult | None,
     ) -> BookingResult | None:
-        """Read fresh state before a mutation, including after reload or cancellation."""
-        account = await self.get_account_details()
+        """Check the fresh account state, including after reload or cancellation."""
         appointments = _response_list(account, "appointments")
         cancelled = False
         for appointment in appointments:
@@ -581,8 +593,13 @@ class BloodDonorApi:
         session_time: str,
         venue_id: str,
         procedure_code: str = "",
+        min_days_from_last_appointment: int | None = None,
     ) -> BookingResult:
         """Serialize a single booking submission, preserving ambiguous outcomes.
+
+        When a planner supplies a spacing preference (including zero), verify
+        provider eligibility and any requested history on the final account read.
+        Explicit direct booking actions retain their existing contract.
 
         A rejected call can be explicitly retried later. Calls already waiting
         for that same attempt share its result. Unknown submissions remain
@@ -618,8 +635,9 @@ class BloodDonorApi:
             if previous and previous.completed_at >= started_at:
                 return previous.result
 
-            if existing := await self._existing_booking(
-                payload, previous.result if previous else None
+            account = await self.get_account_details()
+            if existing := self._existing_booking(
+                account, payload, previous.result if previous else None
             ):
                 return existing
 
@@ -629,8 +647,18 @@ class BloodDonorApi:
                     "time": payload["sessionTime"],
                 }
             )
-            if start is None or start <= _utcnow():
+            now = _utcnow()
+            if start is None or start <= now:
                 return _EXPIRED_BOOKING
+            if min_days_from_last_appointment is not None:
+                constraints = planning_constraints(
+                    account, now, min_days_from_last_appointment
+                )
+                if (
+                    not constraints.automatic_booking_allowed
+                    or start.date() < constraints.earliest_date
+                ):
+                    raise BookingEligibilityError()
 
             self._make_room_for_attempt()
             await self._mark_durable_attempt(key)

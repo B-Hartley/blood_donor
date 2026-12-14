@@ -4,6 +4,8 @@
    tests, real HA quality/coverage tests, hassfest and HACS checks to pass.
 2. Review dependency-update and vulnerability findings in context. Keep justified
    mitigation records with the audit; do not blanket-ignore a scanner result.
+   Require the quality job's fresh Bandit and dependency audit to pass. A verified
+   mitigation is not a clean raw scan.
 3. Check the configuration UI, reauthentication, entity identity and read-only
    account display on Home Assistant. Do not make a live donation booking as an
    automatic smoke test. Confirm the private booking guard's restart, removal
