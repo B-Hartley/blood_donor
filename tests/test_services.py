@@ -1,7 +1,7 @@
 """Exercise real Home Assistant action dispatch without sending NHS requests."""
 
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime, time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -19,8 +19,12 @@ from homeassistant.exceptions import (
 from custom_components.blood_donor import service_helpers
 from custom_components.blood_donor.api import (
     AuthenticationError,
+    BloodDonorError,
     BookingResult,
+    BookingStorageError,
     CannotConnect,
+    InvalidResponse,
+    RateLimited,
 )
 from custom_components.blood_donor.services import (
     async_setup_services,
@@ -147,6 +151,15 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         self.first.runtime_data.api.book_appointment.assert_not_awaited()
         second.runtime_data.api.book_appointment.assert_not_awaited()
 
+    async def test_outage_cannot_redirect_an_untargeted_action(self):
+        self.add_account("offline").state = ConfigEntryState.SETUP_RETRY
+        with self.assertRaisesRegex(ServiceValidationError, "Select config_entry_id"):
+            await self.call("book_appointment", self.booking_data())
+        self.first.runtime_data.api.book_appointment.assert_not_awaited()
+        self.assertTrue(
+            (await self.call("refresh", {"config_entry_id": "first"}))["success"]
+        )
+
     async def test_unloaded_removed_and_wrong_domain_never_fall_back(self):
         second = self.add_account("second")
         second.state = ConfigEntryState.NOT_LOADED
@@ -251,6 +264,9 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             {**self.booking_data(), "session_time": "12:55:01"},
             {**self.booking_data(), "session_date": "2027-02-31"},
             {**self.booking_data(), "venue_id": ""},
+            {**self.booking_data(), "procedure_code": "PLT\nWB"},
+            {**self.booking_data(), "session_time": time(13, 30, tzinfo=UTC)},
+            {**self.booking_data(), "session_date": "not-a-day"},
             {**self.booking_data(), "unexpected": "field"},
         ):
             with self.subTest(data=data), self.assertRaises(vol.Invalid):
@@ -268,7 +284,11 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 "available_appointments",
                 {"venue_id": "v", "start_date": "2027-01-06", "end_date": "2028-01-08"},
             )
-        for distance in (float("nan"), float("inf"), -1):
+        with self.assertRaises(ServiceValidationError):
+            await self.call(
+                "available_appointments", {"venue_id": "v", "start_date": "9999-12-31"}
+            )
+        for distance in (float("nan"), float("inf"), -1, True):
             with self.assertRaises(vol.Invalid):
                 await self.call(
                     "venue_search",
@@ -289,11 +309,10 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_unexpected_error_text_cannot_reach_logs_or_notifications(self):
         secret = "PRIVATE_RESPONSE_TOKEN_EMAIL_DONOR"
         self.first.runtime_data.api.get_venues.side_effect = RuntimeError(secret)
-        with self.assertLogs(service_helpers.__name__, level="ERROR") as captured:
+        with self.assertNoLogs(service_helpers.__name__, level="ERROR"):
             with self.assertRaises(HomeAssistantError) as raised:
                 await self.call("venue_search", {"search_criteria": "Example"})
         self.assertNotIn(secret, str(raised.exception))
-        self.assertNotIn(secret, "\n".join(captured.output))
         self.notify.assert_not_called()
 
     async def test_booking_three_outcomes_and_unconsumed_failure(self):
@@ -332,13 +351,102 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HomeAssistantError, "unavailable after refresh"):
             await self.call("refresh")
 
+    async def test_search_results_are_bounded_in_notifications_only(self):
+        api = self.first.runtime_data.api
+        api.get_sessions.return_value = [
+            {
+                "sessionId": f"S{i:03}",
+                "sessionDate": "2027-01-06",
+                "periods": [{"availableSlots": 1}],
+            }
+            for i in range(501)
+        ]
+        result = await self.call("available_appointments", {"venue_id": "v"})
+        self.assertEqual(len(result["sessions"]), 501)
+        self.assertIn("first 25 sessions", self.notify.call_args.args[1])
+        cache = self.first.runtime_data.session_cache
+        self.assertEqual(len(cache), 500)
+        self.assertNotIn("S000", cache)
+
+        api.get_slots.return_value = [{"time": f"T10{i:02}"} for i in range(31)]
+        result = await self.call(
+            "session_slots", {"session_id": "S500", "session_date": "2027-01-06"}
+        )
+        self.assertEqual(len(result["slots"]), 31)
+        self.assertIn("first 30 slots", self.notify.call_args.args[1])
+
+    async def test_venue_search_sorts_and_exposes_only_expected_fields(self):
+        self.first.runtime_data.api.get_venues.return_value = [
+            {
+                "venue": {
+                    "venueId": f"V{i}",
+                    "venueName": "<Venue> [link](url)",
+                    "address": {"lines": [" Road ", None, "Town"], "postcode": "TEST"},
+                    "notes": "PRIVATE",
+                },
+                "venueDistance": i,
+                "dateOfNextSession": "2027-01-06" if i else "incorrect",
+                "isCommunityCentre": True,
+            }
+            for i in reversed(range(30))
+        ]
+        result = await self.call(
+            "venue_search", {"search_criteria": "Town", "max_distance": 25}
+        )
+        venues = result["venues"]
+        self.assertEqual(len(venues), 26)
+        self.assertEqual(venues[0]["venue_id"], "V0")
+        self.assertEqual(venues[0]["address"], "Road, Town")
+        self.assertIsNone(venues[0]["next_session"])
+        self.assertEqual(venues[1]["next_session"], "2027-01-06")
+        self.assertTrue(venues[1]["is_community_centre"])
+        message = self.notify.call_args.args[1]
+        self.assertIn("first 25 venues", message)
+        self.assertIn("blood_donor.available_appointments", message)
+        self.assertNotIn("<Venue>", message)
+        self.assertNotIn("[link](url)", message)
+        self.assertNotIn("PRIVATE", message + str(result))
+
+    async def test_booking_errors_reach_automations_without_exception_details(self):
+        for error, message in [
+            (RateLimited(), "rate limiting"),
+            (InvalidResponse(), "invalid response"),
+            (BookingStorageError(), "safety record"),
+            (BloodDonorError(), "could not be completed"),
+        ]:
+            error.args = ("PRIVATE",)
+            self.first.runtime_data.api.book_appointment.side_effect = error
+            with (
+                self.subTest(error=type(error)),
+                self.assertRaisesRegex(HomeAssistantError, message) as raised,
+            ):
+                await self.call("book_appointment", self.booking_data())
+            self.assertNotIn("PRIVATE", str(raised.exception))
+        self.notify.assert_not_called()
+
 
 class ResponseNormalizationTests(unittest.TestCase):
     def test_invalid_public_search_rows_are_skipped(self):
         self.assertEqual(
             available_sessions(
                 [
+                    None,
                     {"sessionId": "bad-date", "sessionDate": None},
+                    {
+                        "sessionId": "{{ template }}",
+                        "sessionDate": "2027-01-06",
+                        "periods": [{"availableSlots": 1}],
+                    },
+                    {
+                        "sessionId": "bad\nID",
+                        "sessionDate": "2027-01-06",
+                        "periods": [{"availableSlots": 1}],
+                    },
+                    {
+                        "sessionId": "full",
+                        "sessionDate": "2027-01-06",
+                        "periods": [None, {"availableSlots": 0}],
+                    },
                     {
                         "sessionId": "valid",
                         "sessionDate": "2027-01-06",
@@ -369,9 +477,26 @@ class ResponseNormalizationTests(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(slot_summaries([{"time": None}, {"time": "24:00"}]), [])
         self.assertEqual(
-            venue_summaries([{"venue": {"venueId": "v"}, "venueDistance": None}], 20),
+            slot_summaries(
+                [
+                    None,
+                    {"time": None},
+                    {"time": "24:00"},
+                    {"time": "T1200", "procedureCode": "a" * 256},
+                ]
+            ),
+            [],
+        )
+        self.assertEqual(
+            venue_summaries(
+                [
+                    None,
+                    {"venue": {}, "venueDistance": 1},
+                    {"venue": {"venueId": "v"}, "venueDistance": None},
+                ],
+                20,
+            ),
             [],
         )
 
@@ -380,5 +505,8 @@ class ResponseNormalizationTests(unittest.TestCase):
             service_helpers.provider_date(date(2027, 1, 6)), "2027-01-06T00:00:00"
         )
         self.assertEqual(service_helpers.provider_time("12:55:00"), "T1255")
+        self.assertEqual(
+            service_helpers.provider_date(datetime(2027, 1, 6)), "2027-01-06T00:00:00"
+        )
         with self.assertRaises(vol.Invalid):
             service_helpers.provider_date("2027-01-06T12:00:00")

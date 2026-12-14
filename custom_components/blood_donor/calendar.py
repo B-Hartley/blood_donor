@@ -22,6 +22,9 @@ from .utils import (
 if TYPE_CHECKING:
     from .coordinator import BloodDonorConfigEntry, BloodDonorDataUpdateCoordinator
 
+# Read-only entities share the coordinator's account refresh.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -46,6 +49,8 @@ class BloodDonorCalendar(BloodDonorEntity, CalendarEntity):
 
     @property
     def event(self) -> CalendarEvent | None:
+        if not self.available:
+            return None
         appointment = get_next_appointment(self.account_data.get("appointments"))
         return self._appointment_to_event(appointment) if appointment else None
 
@@ -53,6 +58,8 @@ class BloodDonorCalendar(BloodDonorEntity, CalendarEntity):
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Return ordered events overlapping the requested half-open time range."""
+        if not self.available:
+            return []
         if start_date.tzinfo is None:
             start_date = start_date.replace(tzinfo=PROVIDER_TIME_ZONE)
         if end_date.tzinfo is None:

@@ -14,12 +14,15 @@ from .booking_journal import BookingJournal
 from .const import DOMAIN, PLATFORMS
 from .coordinator import BloodDonorConfigEntry, BloodDonorDataUpdateCoordinator
 from .services import async_setup_services
+from .utils import account_title
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 _LOGGER = logging.getLogger(__name__)
 
 
-def _booking_journal(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> BookingJournal:
+def _booking_journal(
+    hass: HomeAssistant, entry: BloodDonorConfigEntry
+) -> BookingJournal:
     """Keep the safety record scoped to one config entry."""
     return BookingJournal(
         hass, hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}.booking_guard")
@@ -34,6 +37,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> bool:
     """Validate an account, backfill its identity, and create its entities."""
+    # HA includes entry titles in setup errors. Replace only our old default.
+    if entry.title == entry.data[CONF_USERNAME]:
+        entries = hass.config_entries.async_entries(DOMAIN)
+        hass.config_entries.async_update_entry(
+            entry, title=account_title(other.title for other in entries)
+        )
     api = BloodDonorApi(
         async_get_clientsession(hass),
         entry.data[CONF_USERNAME],

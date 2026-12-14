@@ -5,7 +5,7 @@ refresh:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor
@@ -16,7 +16,7 @@ available_appointments:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor
@@ -58,7 +58,7 @@ session_slots:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor
@@ -101,7 +101,7 @@ book_appointment:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor
@@ -152,7 +152,7 @@ booking_helper:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor
@@ -233,7 +233,7 @@ venue_search:
   fields:
     config_entry_id:
       name: Account
-      description: Required when more than one Blood Donor account is loaded.
+      description: Required when more than one Blood Donor account is configured.
       selector:
         config_entry:
           integration: blood_donor

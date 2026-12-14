@@ -4,33 +4,30 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .availability import available_sessions, slot_summaries
 from .planning import PlanningConstraints, last_completed_donation, planning_constraints
 from .service_helpers import (
     async_api_call,
-    async_refresh_after_booking,
     async_refresh_checked,
     async_resolve_entry,
-    booking_response,
+    async_submit_booking,
     finite_number,
     non_empty_string,
     normalize_time,
     notify_result,
+    procedure_code,
     provider_date,
-    provider_time,
     raise_for_unconsumed_booking_failure,
-    safe_text,
 )
 from .utils import (
     PROVIDER_TIME_ZONE,
     appointment_start,
 )
-from .utils import provider_date as account_date
 
 SERVICE_BOOKING_HELPER = "booking_helper"
 DAYS_OF_WEEK = {
@@ -90,7 +87,7 @@ SERVICE_SCHEMA_BOOKING_HELPER = vol.All(
             vol.Optional("tolerance_hours", default=2.0): lambda value: finite_number(
                 value, 12
             ),
-            vol.Optional("procedure_code", default=""): cv.string,
+            vol.Optional("procedure_code", default=""): procedure_code,
             vol.Optional("auto_book", default=False): validate_auto_book,
             vol.Optional(
                 "min_days_from_last_appointment", default=14
@@ -124,37 +121,10 @@ def resolve_target_date(data: dict[str, Any], earliest: date) -> date:
             )
         return target
     day = DAYS_OF_WEEK[data["target_day_of_week"]]
-    return earliest + timedelta(days=(day - earliest.weekday()) % 7)
-
-
-def candidate_sessions(
-    sessions: list[dict[str, Any]], target: date
-) -> list[dict[str, str]]:
-    """Select usable sessions with reported capacity on the exact requested date."""
-    result = []
-    for session in sessions:
-        if not isinstance(session, dict):
-            continue
-        session_id = safe_text(session.get("sessionId"))
-        session_date = account_date(session.get("sessionDate"))
-        periods = session.get("periods")
-        if not session_id or session_date != target or not isinstance(periods, list):
-            continue
-        if any(_has_capacity(period) for period in periods):
-            result.append(
-                {"session_id": session_id, "session_date": provider_date(session_date)}
-            )
-    return result
-
-
-def _has_capacity(period: Any) -> bool:
-    if not isinstance(period, dict):
-        return False
     try:
-        count = finite_number(period.get("availableSlots"), 100000)
-    except vol.Invalid:
-        return False
-    return count > 0 and count.is_integer()
+        return earliest + timedelta(days=(day - earliest.weekday()) % 7)
+    except OverflowError:
+        raise ServiceValidationError("The next eligible date is out of range") from None
 
 
 def select_best_slot(
@@ -173,11 +143,28 @@ def select_best_slot(
     )
     candidates = []
     for session, slots in session_slots:
-        for slot in slots:
-            candidate = _slot_candidate(session, slot, desired, now, procedure_code)
-            if candidate is None or candidate[0] > tolerance_hours * 3600:
+        for slot in slot_summaries(slots):
+            if procedure_code and slot["procedure_code"] not in ("", procedure_code):
                 continue
-            candidates.append(candidate)
+            start = appointment_start(
+                {
+                    "session": {"sessionDate": session["session_date"]},
+                    "time": slot["time"],
+                }
+            )
+            if start is None or start.date() != target_date or start <= now:
+                continue
+            difference = abs((start - desired).total_seconds())
+            if difference <= tolerance_hours * 3600:
+                candidates.append(
+                    (
+                        difference,
+                        start,
+                        session["session_id"],
+                        session["session_date"],
+                        slot,
+                    )
+                )
     if not candidates:
         return None
     difference, start, session_id, session_date, slot = min(
@@ -188,43 +175,13 @@ def select_best_slot(
         "day_of_week": target_date.strftime("%A"),
         "time": start.strftime("%H:%M"),
         "venue_id": venue_id,
-        "procedure": safe_text(slot.get("procedureDescription")),
-        "procedure_code": safe_text(slot.get("procedureCode")) or procedure_code,
+        "procedure": slot["procedure"],
+        "procedure_code": slot["procedure_code"] or procedure_code,
         "session_id": session_id,
         "session_date": session_date,
-        "session_time": provider_time(start.time()),
+        "session_time": slot["session_time"],
         "time_difference": f"{difference / 3600:.1f}",
     }
-
-
-def _slot_candidate(
-    session: dict[str, str],
-    slot: Any,
-    desired: datetime,
-    now: datetime,
-    procedure_code: str,
-) -> tuple[float, datetime, str, str, dict[str, Any]] | None:
-    if not isinstance(slot, dict):
-        return None
-    slot_procedure = safe_text(slot.get("procedureCode"))
-    if procedure_code and slot_procedure and slot_procedure != procedure_code:
-        return None
-    start = appointment_start(
-        {"session": {"sessionDate": session["session_date"]}, "time": slot.get("time")}
-    )
-    if start is None or start.date() != desired.date() or start <= now:
-        return None
-    # Require whole-minute times: silently dropping provider seconds would book
-    # a different time from the one selected.
-    if start.second or start.microsecond:
-        return None
-    return (
-        abs((start - desired).total_seconds()),
-        start,
-        session["session_id"],
-        session["session_date"],
-        slot,
-    )
 
 
 def _preview_response(
@@ -262,98 +219,76 @@ def _planner_notification(response: dict[str, Any]) -> str:
     return message
 
 
-async def setup_booking_helper_service(hass: HomeAssistant) -> None:
-    """Register the planner independently of whether accounts are available."""
-    if hass.services.has_service(DOMAIN, SERVICE_BOOKING_HELPER):
-        return
-
-    async def async_booking_helper_service(call: ServiceCall) -> dict[str, Any]:
-        entry = await async_resolve_entry(hass, call)
-        # A fresh read is required before checking provider eligibility. Never
-        # continue from stale cached data when the refresh has failed.
-        await async_refresh_checked(entry)
-        coordinator = entry.runtime_data
-        if not isinstance(coordinator.data, dict):
-            raise HomeAssistantError("Blood Donor account data is unavailable")
-        now = _provider_now()
-        constraints = planning_constraints(
-            coordinator.data, now, call.data["min_days_from_last_appointment"]
+async def async_booking_helper(call: ServiceCall) -> dict[str, Any]:
+    """Find a candidate and only book it with explicit consent."""
+    hass = call.hass
+    entry = await async_resolve_entry(call)
+    # A fresh read is required before checking provider eligibility. Never
+    # continue from stale cached data when the refresh has failed.
+    await async_refresh_checked(entry)
+    coordinator = entry.runtime_data
+    if not isinstance(coordinator.data, dict):
+        raise HomeAssistantError("Blood Donor account data is unavailable")
+    now = _provider_now()
+    constraints = planning_constraints(
+        coordinator.data, now, call.data["min_days_from_last_appointment"]
+    )
+    target = resolve_target_date(call.data, constraints.earliest_date)
+    if call.data["auto_book"] and not constraints.automatic_booking_allowed:
+        raise ServiceValidationError(
+            "Automatic booking is unavailable: " + " ".join(constraints.warnings)
         )
-        target = resolve_target_date(call.data, constraints.earliest_date)
-        if call.data["auto_book"] and not constraints.automatic_booking_allowed:
-            raise ServiceValidationError(
-                "Automatic booking is unavailable: " + " ".join(constraints.warnings)
-            )
-        procedure = call.data["procedure_code"] or coordinator.api.procedure_type or ""
-        sessions = await async_api_call(
+    procedure = call.data["procedure_code"] or coordinator.api.procedure_type or ""
+    sessions = await async_api_call(
+        hass,
+        entry,
+        coordinator.api.get_sessions(
+            call.data["venue_id"],
+            provider_date(target),
+            provider_date(target),
+            procedure,
+        ),
+    )
+    session_slots = []
+    for session in available_sessions(sessions):
+        if session["date"] != target.isoformat():
+            continue
+        slots = await async_api_call(
             hass,
             entry,
-            coordinator.api.get_sessions(
-                call.data["venue_id"],
-                provider_date(target),
-                provider_date(target),
+            coordinator.api.get_slots(
+                session["session_id"],
+                session["session_date"],
                 procedure,
             ),
         )
-        session_slots = []
-        for session in candidate_sessions(sessions, target):
-            slots = await async_api_call(
-                hass,
-                entry,
-                coordinator.api.get_slots(
-                    session["session_id"],
-                    session["session_date"],
-                    procedure,
-                ),
-            )
-            session_slots.append((session, slots))
-        appointment = select_best_slot(
-            session_slots,
-            target_date=target,
-            target_time=call.data["target_time"],
-            tolerance_hours=call.data["tolerance_hours"],
-            now=_provider_now(),
-            procedure_code=procedure,
-            venue_id=call.data["venue_id"],
-        )
-        response = _preview_response(entry.entry_id, appointment, constraints)
-        if appointment and call.data["auto_book"]:
-            parameters = {
-                key: appointment[key]
-                for key in (
-                    "session_id",
-                    "session_date",
-                    "session_time",
-                    "venue_id",
-                    "procedure_code",
-                )
-            }
-            result = await async_api_call(
-                hass,
-                entry,
-                coordinator.api.book_appointment(
-                    **parameters,
-                    min_days_from_last_appointment=call.data["min_days_from_last_appointment"],
-                ),
-            )
-            response.update(booking_response(entry.entry_id, result, appointment))
-            if response["success"] and not await async_refresh_after_booking(entry):
-                response["message"] += " Account data could not yet be refreshed."
-        notify_result(
-            hass,
-            entry.entry_id,
-            SERVICE_BOOKING_HELPER,
-            _planner_notification(response),
-            "Blood Donor Appointment Planner",
-        )
-        if call.data["auto_book"] and appointment:
-            raise_for_unconsumed_booking_failure(call, response)
-        return response
-
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_BOOKING_HELPER,
-        async_booking_helper_service,
-        schema=SERVICE_SCHEMA_BOOKING_HELPER,
-        supports_response=SupportsResponse.OPTIONAL,
+        session_slots.append((session, slots))
+    appointment = select_best_slot(
+        session_slots,
+        target_date=target,
+        target_time=call.data["target_time"],
+        tolerance_hours=call.data["tolerance_hours"],
+        now=_provider_now(),
+        procedure_code=procedure,
+        venue_id=call.data["venue_id"],
     )
+    response = _preview_response(entry.entry_id, appointment, constraints)
+    if appointment and call.data["auto_book"]:
+        response.update(
+            await async_submit_booking(
+                hass,
+                entry,
+                appointment,
+                spacing=call.data["min_days_from_last_appointment"],
+            )
+        )
+    notify_result(
+        hass,
+        entry.entry_id,
+        SERVICE_BOOKING_HELPER,
+        _planner_notification(response),
+        "Blood Donor Appointment Planner",
+    )
+    if call.data["auto_book"] and appointment:
+        raise_for_unconsumed_booking_failure(call, response)
+    return response

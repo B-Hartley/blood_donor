@@ -9,7 +9,7 @@ Blood Donor account, internet access and Home Assistant 2025.1.0 or later are
 required. Use the latest patched Home Assistant release.
 
 Account actions require an administrator when called in a user's context. With
-multiple loaded accounts, choose an account explicitly. The booking helper previews
+multiple configured accounts, choose an account explicitly. The booking helper previews
 by default and cannot determine medical eligibility. Unknown booking outcomes
 must be checked on the official website before another booking attempt.
 

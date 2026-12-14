@@ -65,7 +65,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         }
       }
     },
@@ -75,7 +75,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         },
         "venue_id": {
           "name": "Venue ID",
@@ -101,7 +101,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         },
         "session_id": {
           "name": "Session ID",
@@ -127,7 +127,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         },
         "session_id": {
           "name": "Session ID",
@@ -157,7 +157,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         },
         "venue_id": {
           "name": "Venue ID",
@@ -199,7 +199,7 @@
       "fields": {
         "config_entry_id": {
           "name": "Account",
-          "description": "Required when more than one Blood Donor account is loaded."
+          "description": "Required when more than one Blood Donor account is configured."
         },
         "search_criteria": {
           "name": "Location",

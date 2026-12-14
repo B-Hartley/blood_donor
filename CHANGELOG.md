@@ -1,6 +1,20 @@
 # Changelog
 
-## 1.5.3 — prepared, not yet released
+## 1.6.0 — unreleased
+
+- Require an explicit account for all actions when several accounts are configured,
+  even when another account is temporarily unavailable.
+- Use numbered default labels and remove personal details from device model and
+  serial fields. Preserve custom titles, entity IDs and device identifiers.
+- Keep only selected account and booking fields in memory, bound JSON responses
+  and check booking confirmations against donor and session details on readback.
+- Hide stale calendar events during outages and log account and awards recovery.
+- Share availability validation and booking submission across actions. Enforce
+  function complexity, full config flow coverage and over 95% coverage per module.
+- Retain the existing booking status and response format. Check the official
+  website when a booking result is unknown.
+
+## 1.5.3
 
 - Recheck provider eligibility and the requested personal spacing using the
   final account read inside the booking lock, before any automatic booking POST.

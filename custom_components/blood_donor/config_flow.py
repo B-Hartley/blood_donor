@@ -6,24 +6,32 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorType
 
 from .api import (
     AuthenticationError,
     BloodDonorApi,
     BloodDonorError,
-    CannotConnect,
     InvalidResponse,
     RateLimited,
 )
 from .const import DOMAIN
+from .utils import account_title
 
 _LOGGER = logging.getLogger(__name__)
 DATA_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_USERNAME): vol.All(cv.string, vol.Length(min=1)),
-        vol.Required(CONF_PASSWORD): vol.All(cv.string, vol.Length(min=1)),
+        vol.Required(CONF_USERNAME): vol.All(
+            TextSelector({"type": TextSelectorType.EMAIL, "autocomplete": "username"}),
+            vol.Length(min=1),
+        ),
+        vol.Required(CONF_PASSWORD): vol.All(
+            TextSelector(
+                {"type": TextSelectorType.PASSWORD, "autocomplete": "current-password"}
+            ),
+            vol.Length(min=1),
+        ),
     }
 )
 
@@ -45,8 +53,6 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             await api.login()
         except AuthenticationError:
             error = "invalid_auth"
-        except CannotConnect:
-            error = "cannot_connect"
         except RateLimited:
             error = "rate_limited"
         except InvalidResponse:
@@ -81,7 +87,10 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                         return self.async_abort(reason="already_configured")
                 return self.async_create_entry(
-                    title=user_input[CONF_USERNAME], data=user_input
+                    title=account_title(
+                        entry.title for entry in self._async_current_entries()
+                    ),
+                    data=user_input,
                 )
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors

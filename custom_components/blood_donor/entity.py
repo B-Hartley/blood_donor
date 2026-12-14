@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .utils import provider_date, text_value
 
 if TYPE_CHECKING:
     from .coordinator import BloodDonorDataUpdateCoordinator
@@ -26,19 +25,13 @@ class BloodDonorEntity(CoordinatorEntity["BloodDonorDataUpdateCoordinator"]):
         if not isinstance(donor_id, str) or not donor_id:
             raise ValueError("A validated donor identity is required")
         self._attr_unique_id = f"{donor_id}_{unique_id_suffix}"
-        awards = self.account_data.get("awards")
-        registration_date = provider_date(
-            awards.get("registrationDate") if isinstance(awards, dict) else None
-        )
-        registration = registration_date.isoformat() if registration_date else "Unknown"
-        blood_group = text_value(self.account_data.get("bloodGroup"), "Unknown")
-        donation_type = text_value(coordinator.api.procedure_type, "Unknown")
         self._attr_device_info = {
             "identifiers": {(DOMAIN, donor_id)},
             "name": "Blood Donor",
             "manufacturer": "Blood.co.uk",
-            "model": f"{donation_type} Donor ({blood_group}) since {registration}",
-            "serial_number": donor_id,
+            "model": "Donor account",
+            # Clear previously displayed donor numbers on registry updates.
+            "serial_number": None,
         }
 
     @property

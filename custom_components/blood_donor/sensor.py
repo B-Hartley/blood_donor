@@ -23,6 +23,9 @@ from .utils import (
 if TYPE_CHECKING:
     from .coordinator import BloodDonorConfigEntry, BloodDonorDataUpdateCoordinator
 
+# Read-only entities share the coordinator's account refresh.
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -112,6 +115,10 @@ class BloodDonorTotalAppointmentsSensor(BloodDonorBaseSensor):
     _attr_name = "Upcoming Appointments"
     _attr_icon = "mdi:calendar-multiple"
     _unique_id_suffix = "total_appointments"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.appointment_data_available
 
     @property
     def native_value(self) -> int | None:

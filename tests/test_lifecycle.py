@@ -20,6 +20,7 @@ class SetupCleanupTests(unittest.IsolatedAsyncioTestCase):
         self.entry = SimpleNamespace(
             data={"username": "test-account", "password": "test-password"},
             entry_id="test-entry",
+            title="Existing title",
             unique_id="donor-test",
             state=ConfigEntryState.SETUP_IN_PROGRESS,
             async_on_unload=Mock(),
@@ -103,3 +104,21 @@ class SetupCleanupTests(unittest.IsolatedAsyncioTestCase):
             }
         )
         self.assertIsNone(self.coordinator._cancel_boundary)
+
+    async def test_unsuccessful_unload_preserves_booking_runtime(self):
+        self.hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
+        self.entry.runtime_data = self.coordinator
+        self.assertFalse(await integration.async_unload_entry(self.hass, self.entry))
+        self.api.async_stop_bookings.assert_not_called()
+
+    async def test_guard_removal_errors_do_not_leak_paths(self):
+        with (
+            patch.object(
+                integration.BookingJournal,
+                "async_remove",
+                side_effect=OSError("PRIVATE_PATH"),
+            ),
+            self.assertLogs(integration.__name__, "WARNING") as messages,
+        ):
+            await integration.async_remove_entry(self.hass, self.entry)
+        self.assertNotIn("PRIVATE_PATH", "".join(messages.output))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,9 +14,34 @@ _TIME_PATTERN = re.compile(r"(?:T?\d{4}|\d{2}:\d{2}(?::\d{2})?)\Z")
 _INACTIVE_STATUSES = {"cancelled", "canceled", "completed", "donated", "attended"}
 
 
+def account_title(titles: Iterable[str]) -> str:
+    """Choose a local label without putting credentials or donor IDs into HA logs."""
+    used = set(titles)
+    number = 1
+    while f"Blood Donor {number}" in used:
+        number += 1
+    return f"Blood Donor {number}"
+
+
 def text_value(value: Any, default: str = "") -> str:
     """Return a string without coercing malformed personal data into text."""
     return value.strip() if isinstance(value, str) and value.strip() else default
+
+
+def provider_identifier(value: Any) -> str:
+    """Use exact identifiers for provider requests, never sanitized display text."""
+    if (
+        isinstance(value, str)
+        and 0 < len(value) <= 255
+        and value.isprintable()
+        and value == value.strip()
+        and value not in {".", ".."}
+        # Provider IDs also appear in copyable Home Assistant YAML.
+        and "{" not in value
+        and "}" not in value
+    ):
+        return value
+    return ""
 
 
 def number_value(value: Any, *, integer: bool = False) -> int | float | None:
@@ -185,25 +211,48 @@ def get_next_appointment(
     return appointments[0] if appointments else None
 
 
+def _fields(source: Any, *keys: str) -> dict[str, Any]:
+    """Keep only the scalar fields used by entities and planning."""
+    if not isinstance(source, dict):
+        return {}
+    return {
+        key: source[key]
+        for key in keys
+        if isinstance(source.get(key), (str, int, float, date))
+    }
+
+
 def _normalize_appointment(appointment: Any) -> dict[str, Any] | None:
     """Copy one usable record and make optional display fields safe to read."""
     if not isinstance(appointment, dict):
         return None
-    result = {
-        key: value
-        for key, value in appointment.items()
-        if key not in {"_start", "_end"}
-    }
+    result = _fields(
+        appointment,
+        "appointmentId",
+        "time",
+        "procedureCode",
+        "procedureDescription",
+        "status",
+        "statusDescription",
+        "appointmentStatus",
+        "isCancelled",
+        "isCanceled",
+        "cancelled",
+        "canceled",
+        "isCompleted",
+    )
+    raw_session = appointment.get("session")
+    session = _fields(raw_session, "sessionId", "sessionDate")
+    result["session"] = session
     start = appointment_start(result)
     end = appointment_end(result)
     if start is None or end is None:
         return None
-    session = dict(result["session"])
-    raw_venue = session.get("venue")
-    venue = dict(raw_venue) if isinstance(raw_venue, dict) else {}
-    raw_address = venue.get("address")
-    address = dict(raw_address) if isinstance(raw_address, dict) else {}
-    lines = address.get("lines")
+    raw_venue = raw_session.get("venue")
+    venue = _fields(raw_venue, "venueName")
+    raw_address = raw_venue.get("address") if isinstance(raw_venue, dict) else None
+    address = _fields(raw_address, "postcode")
+    lines = raw_address.get("lines") if isinstance(raw_address, dict) else None
     address["lines"] = (
         [line.strip() for line in lines if isinstance(line, str) and line.strip()]
         if isinstance(lines, list)
@@ -213,7 +262,6 @@ def _normalize_appointment(appointment: Any) -> dict[str, Any] | None:
     venue["address"] = address
     venue["venueName"] = text_value(venue.get("venueName"), "Unknown")
     session["venue"] = venue
-    result["session"] = session
     result["procedureDescription"] = text_value(
         result.get("procedureDescription"), "Blood Donation"
     )
@@ -226,7 +274,7 @@ def _normalize_awards(value: Any) -> dict[str, Any] | None:
     """Keep endpoint and field absence distinct from a genuine zero."""
     if not isinstance(value, dict):
         return None
-    awards = dict(value)
+    awards = _fields(value, "showAsAchievement")
     awards["awardState"] = text_value(value.get("awardState")) or None
     awards["totalAwards"] = number_value(value.get("totalAwards"), integer=True)
     awards["totalCredits"] = number_value(value.get("totalCredits"))
@@ -237,7 +285,7 @@ def _normalize_awards(value: Any) -> dict[str, Any] | None:
         if not isinstance(item, dict):
             complete = False
             continue
-        award = dict(item)
+        award = _fields(item, "awardedDate")
         award["title"] = text_value(item.get("title")) or None
         award["creditCriteria"] = number_value(item.get("creditCriteria"))
         award["isAchieved"] = (
@@ -253,7 +301,7 @@ def _normalize_awards(value: Any) -> dict[str, Any] | None:
 
 def normalize_account_data(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize a refresh while preserving source data and healthy fields."""
-    data = dict(raw)
+    data: dict[str, Any] = {}
     source = raw.get("appointments")
     appointments = []
     complete = (
@@ -269,7 +317,5 @@ def normalize_account_data(raw: dict[str, Any]) -> dict[str, Any]:
     data["appointments_available"] = complete
     data["donationCredit"] = number_value(raw.get("donationCredit"))
     data["awards"] = _normalize_awards(raw.get("awards"))
-    data["eligibility"] = (
-        dict(raw["eligibility"]) if isinstance(raw.get("eligibility"), dict) else {}
-    )
+    data["eligibility"] = _fields(raw.get("eligibility"), "nextPossibleAppointmentDate")
     return data

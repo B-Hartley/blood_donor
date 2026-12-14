@@ -12,7 +12,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import AuthenticationError, BloodDonorApi, BloodDonorError
+from .api import AuthenticationError, BloodDonorApi, BloodDonorError, CannotConnect
 from .const import (
     APPOINTMENT_POLL_AFTER,
     APPOINTMENT_POLL_BEFORE,
@@ -26,6 +26,11 @@ from .utils import (
     appointment_start,
     normalize_account_data,
 )
+
+try:
+    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
+except ImportError:  # Home Assistant 2025.1
+    UpdateFailedUnreachable = UpdateFailed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,10 +55,22 @@ class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = normalize_account_data(await self.api.get_data())
-        except AuthenticationError as err:
-            raise ConfigEntryAuthFailed("Blood Donor authentication failed") from err
+        except AuthenticationError:
+            raise ConfigEntryAuthFailed("Blood Donor authentication failed") from None
+        except CannotConnect as err:
+            raise UpdateFailedUnreachable(err.message) from None
         except BloodDonorError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(err.message) from None
+        except Exception:
+            # HA logs unexpected exceptions with their traceback. Upstream
+            # exceptions can include request URLs or personal response fields.
+            raise UpdateFailed("Unexpected Blood Donor update failure") from None
+
+        awards_were_missing = self.data is not None and self.data["awards"] is None
+        if data["awards"] is None and not awards_were_missing:
+            _LOGGER.info("Blood Donor awards are unavailable")
+        elif data["awards"] is not None and awards_were_missing:
+            _LOGGER.info("Blood Donor awards recovered")
         self._adjust_update_interval(data)
         return data
 

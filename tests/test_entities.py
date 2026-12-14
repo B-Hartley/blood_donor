@@ -108,7 +108,8 @@ class SensorEntityTests(unittest.TestCase):
             self.assertEqual(
                 entity.device_info["identifiers"], {("blood_donor", "fixture-donor")}
             )
-            self.assertEqual(entity.device_info["serial_number"], "fixture-donor")
+            self.assertIsNone(entity.device_info["serial_number"])
+            self.assertEqual(entity.device_info["model"], "Donor account")
 
     def test_missing_validated_identity_is_rejected(self):
         coord = coordinator()
@@ -313,6 +314,16 @@ class CalendarEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(add_calendar.call_args.args), 1)
         self.assertEqual(len(add_calendar.call_args.args[0]), 1)
         self.assertIs(add_calendar.call_args.args[0][0].coordinator, coord)
+
+    async def test_calendar_uses_local_range_and_omits_stale_data(self):
+        coord = coordinator()
+        entity = calendar.BloodDonorCalendar(coord)
+        start, end = datetime(2099, 7, 1, 12), datetime(2099, 7, 1, 13)
+        events = await entity.async_get_events(Mock(), start, end)
+        self.assertEqual(len(events), 1)
+        coord.last_update_success = False
+        self.assertIsNone(entity.event)
+        self.assertEqual(await entity.async_get_events(Mock(), start, end), [])
 
 
 if __name__ == "__main__":
