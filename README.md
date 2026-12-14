@@ -39,7 +39,7 @@ supported.
 
 ### Updating from 1.4.x
 
-The 1.5.2 changes retain the donor-based entity unique IDs and existing registered
+The 1.5.3 changes retain the donor-based entity unique IDs and existing registered
 entity IDs. Legacy entries acquire their verified account identity on their first
 successful refresh. A duplicate entry for the same donor is rejected rather than
 silently sharing entities. If duplicates already exist, retain the entry used by
@@ -167,7 +167,8 @@ or a calculated medical donation interval. No appointment is invented as a fallb
 when history is missing. Future and cancelled appointments are not treated as
 completed donations. Automatic booking is blocked if the information needed to
 apply the requested spacing or the provider's eligibility date is unavailable.
-A preview can explain those limitations without booking. Set the preference to
+These same constraints are checked again against the final account read under the
+booking lock, so a change during the search stops the submission. A preview can explain those limitations without booking. Set the preference to
 zero only if you intentionally do not want it applied; provider eligibility is
 still required for automatic booking. The official service remains responsible
 for accepting an appointment and determining donation eligibility.

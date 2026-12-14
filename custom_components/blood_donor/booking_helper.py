@@ -1,6 +1,5 @@
 """Find an appointment using explicit consent and verified planning constraints."""
 
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -11,6 +10,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .planning import PlanningConstraints, last_completed_donation, planning_constraints
 from .service_helpers import (
     async_api_call,
     async_refresh_after_booking,
@@ -28,7 +28,6 @@ from .service_helpers import (
 )
 from .utils import (
     PROVIDER_TIME_ZONE,
-    appointment_is_cancelled,
     appointment_start,
 )
 from .utils import provider_date as account_date
@@ -103,34 +102,6 @@ SERVICE_SCHEMA_BOOKING_HELPER = vol.All(
 )
 
 
-def last_completed_donation(data: dict[str, Any], now: datetime) -> date | None:
-    """Return known completed history; a past booking is not evidence of donation."""
-    appointments = data.get("appointments")
-    if data.get("appointments_available") is False or not isinstance(
-        appointments, list
-    ):
-        return None
-    dates = []
-    for appointment in appointments:
-        if not isinstance(appointment, dict):
-            return None
-        start = appointment_start(appointment)
-        if start is None:
-            return None
-        if start > now or appointment_is_cancelled(appointment):
-            continue
-        # The provider's abbreviated status meanings are undocumented. Do not
-        # guess that "C" means completed, or infer completion from a past date.
-        completed = any(
-            safe_text(appointment.get(key)).lower() in {"completed", "donated"}
-            for key in ("status", "statusDescription", "appointmentStatus")
-        )
-        if not completed:
-            return None
-        dates.append(start.date())
-    return max(dates) if dates else None
-
-
 async def get_last_donation_date(hass: HomeAssistant, coordinator: Any) -> date | None:
     """Compatibility helper: never fabricate history after a missing or failed read."""
     if not coordinator.data or not coordinator.last_update_success:
@@ -141,51 +112,6 @@ async def get_last_donation_date(hass: HomeAssistant, coordinator: Any) -> date 
     if not coordinator.last_update_success or not isinstance(coordinator.data, dict):
         return None
     return last_completed_donation(coordinator.data, _provider_now())
-
-
-@dataclass(frozen=True)
-class PlanningConstraints:
-    """Known bounds and explicit gaps in a planner's information."""
-
-    earliest_date: date
-    provider_earliest_date: date | None
-    last_donation_date: date | None
-    warnings: tuple[str, ...]
-
-    @property
-    def automatic_booking_allowed(self) -> bool:
-        return not self.warnings
-
-
-def planning_constraints(
-    data: dict[str, Any], now: datetime, spacing: int
-) -> PlanningConstraints:
-    """Combine provider eligibility and personal spacing without inventing either."""
-    eligibility = data.get("eligibility")
-    provider_earliest = (
-        account_date(eligibility.get("nextPossibleAppointmentDate"))
-        if isinstance(eligibility, dict)
-        else None
-    )
-    last_donation = last_completed_donation(data, now)
-    earliest = now.astimezone(PROVIDER_TIME_ZONE).date()
-    warnings = []
-    if provider_earliest is None:
-        warnings.append(
-            "Provider eligibility is unknown. Check blood.co.uk before booking."
-        )
-    else:
-        earliest = max(earliest, provider_earliest)
-    if spacing:
-        if last_donation is None:
-            warnings.append(
-                "Completed donation history is unknown; the personal spacing preference cannot be checked."
-            )
-        else:
-            earliest = max(earliest, last_donation + timedelta(days=spacing))
-    return PlanningConstraints(
-        earliest, provider_earliest, last_donation, tuple(warnings)
-    )
 
 
 def resolve_target_date(data: dict[str, Any], earliest: date) -> date:
@@ -403,7 +329,12 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
                 )
             }
             result = await async_api_call(
-                hass, entry, coordinator.api.book_appointment(**parameters)
+                hass,
+                entry,
+                coordinator.api.book_appointment(
+                    **parameters,
+                    min_days_from_last_appointment=call.data["min_days_from_last_appointment"],
+                ),
             )
             response.update(booking_response(entry.entry_id, result, appointment))
             if response["success"] and not await async_refresh_after_booking(entry):

@@ -125,6 +125,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
             session_time="T1255",
             venue_id="venue",
             procedure_code="PLT",
+            min_days_from_last_appointment=14,
         )
         self.assertEqual(self.coordinator.async_refresh.await_count, 2)
 
@@ -272,6 +273,63 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["status"], "no_match")
         self.api.book_appointment.assert_not_awaited()
 
+    async def test_eligibility_change_after_search_stops_real_client_before_post(self):
+        class Response:
+            def __init__(self, payload):
+                self.status = 200
+                self.json = AsyncMock(return_value=deepcopy(payload))
+
+            def release(self):
+                pass
+
+        session = SimpleNamespace(
+            request=AsyncMock(
+                side_effect=[
+                    Response(
+                        {
+                            "accessToken": "test-token",
+                            "accountDetails": {
+                                "donorID": "test-donor",
+                                "procedureType": "PLT",
+                            },
+                        }
+                    ),
+                    Response(
+                        {
+                            "sessions": [
+                                {
+                                    "sessionId": "session",
+                                    "sessionDate": "2026-12-16T00:00:00",
+                                    "periods": [{"availableSlots": 1}],
+                                }
+                            ]
+                        }
+                    ),
+                    Response({"slots": [{"time": "T1255", "procedureCode": "PLT"}]}),
+                    Response(
+                        {
+                            "donorID": "test-donor",
+                            "procedureType": "PLT",
+                            "appointments": [COMPLETED],
+                            "eligibility": {"nextPossibleAppointmentDate": "2026-12-17"},
+                        }
+                    ),
+                ]
+            )
+        )
+        self.coordinator.api = BloodDonorApi(session, "test-user", "test-password")
+        with (
+            patch("custom_components.blood_donor.api._utcnow", return_value=NOW),
+            self.assertRaisesRegex(HomeAssistantError, "current eligibility"),
+        ):
+            await self.call(auto_book=True)
+        self.assertFalse(
+            any(
+                call.args[1].endswith("/appointments/book")
+                for call in session.request.await_args_list
+            )
+        )
+
     async def test_concurrent_direct_and_helper_actions_send_one_real_client_post(self):
         class Response:
             def __init__(self, payload):
@@ -291,7 +349,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
                 "venue": {"venueId": "venue"},
             },
         }
-        current_appointments = []
+        current_appointments = [deepcopy(COMPLETED)]
 
         async def request(method, url, **kwargs):
             if url.endswith("/auth/v2/login"):
@@ -310,6 +368,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
                         "donorID": "test-donor",
                         "procedureType": "PLT",
                         "appointments": current_appointments,
+                        "eligibility": DATA["eligibility"],
                     }
                 )
             if url.endswith("/appointments/book"):

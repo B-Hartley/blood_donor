@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.5.2 — prepared, not yet released
+## 1.5.3 — prepared, not yet released
+
+- Recheck provider eligibility and the requested personal spacing using the
+  final account read inside the booking lock, before any automatic booking POST.
+- Share the planner's constraints between search and final submission rather
+  than duplicating the eligibility logic.
+- Add offline regressions for changed eligibility, missing history, changed
+  spacing bounds, an eligible request and existing-booking readback.
+
+## 1.5.2 — prepared, superseded
 
 - Preserve the legacy confirmed-booking message alongside the structured status,
   so existing notification automations continue to distinguish booked and unbooked
