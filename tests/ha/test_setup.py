@@ -32,6 +32,7 @@ def setup_api():
         donor_id="donor-test",
         procedure_type="WB",
         get_data=AsyncMock(return_value=ACCOUNT),
+        async_stop_bookings=AsyncMock(),
     )
     with patch("custom_components.blood_donor.BloodDonorApi", return_value=api):
         yield api
@@ -66,6 +67,7 @@ async def test_setup_creates_entities_and_backfills_identity_then_unloads(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
+    setup_api.async_stop_bookings.assert_awaited_once()
     assert not coordinator.session_cache
     assert coordinator._cancel_boundary is None
     assert all(

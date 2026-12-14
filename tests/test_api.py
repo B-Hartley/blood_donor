@@ -6,6 +6,8 @@ import traceback
 import unittest
 from copy import deepcopy
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -15,10 +17,13 @@ from custom_components.blood_donor import api as api_module
 from custom_components.blood_donor.api import (
     AuthenticationError,
     BloodDonorApi,
+    BloodDonorError,
+    BookingStorageError,
     CannotConnect,
     InvalidResponse,
     RateLimited,
 )
+from custom_components.blood_donor.booking_journal import BookingJournal
 
 LOGIN = {
     "accessToken": "test-access-token",
@@ -672,3 +677,103 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result_two.status, "confirmed")
         self.assertEqual(len(booking_calls(session_one)), 1)
         self.assertEqual(len(booking_calls(session_two)), 1)
+
+
+class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = str(Path(directory.name) / "guard.json")
+        self.hass = SimpleNamespace(
+            async_add_executor_job=lambda func, *args: asyncio.get_running_loop().run_in_executor(
+                None, func, *args
+            )
+        )
+        self.clock = patch.object(
+            api_module, "_utcnow", return_value=datetime(2026, 12, 14, 10, tzinfo=UTC)
+        ).start()
+        self.addCleanup(patch.stopall)
+
+    def make_client(self, *responses):
+        session = SimpleNamespace(request=AsyncMock(side_effect=list(responses)))
+        journal = BookingJournal(self.hass, self.path)
+        return BloodDonorApi(session, "test-user", "test-password", journal=journal), session
+
+    async def test_unknown_reply_survives_client_reload(self):
+        api, session = self.make_client(
+            Response(LOGIN), account_with(), TimeoutError(), account_with()
+        )
+        self.assertEqual((await api.book_appointment(**BOOKING)).status, "unknown")
+        self.assertEqual(len(booking_calls(session)), 1)
+        contents = Path(self.path).read_text()
+        for value in ("test-password", "test-access-token", "SESSION1", "VENUE1"):
+            self.assertNotIn(value, contents)
+        restored, session = self.make_client(
+            Response(LOGIN), account_with(), account_with(APPOINTMENT)
+        )
+        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "unknown")
+        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "confirmed")
+        self.assertEqual(booking_calls(session), [])
+
+    async def test_confirmed_booking_propagation_delay_after_reload(self):
+        api, _ = self.make_client(Response(LOGIN), account_with(), Response(APPOINTMENT))
+        self.assertEqual((await api.book_appointment(**BOOKING)).status, "confirmed")
+        restored, session = self.make_client(Response(LOGIN), account_with())
+        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "unknown")
+        self.assertEqual(booking_calls(session), [])
+
+    async def test_changed_procedure_does_not_bypass_marker(self):
+        api, _ = self.make_client(Response(LOGIN), account_with(), TimeoutError(), account_with())
+        self.assertEqual((await api.book_appointment(**BOOKING)).status, "unknown")
+        restored, session = self.make_client(Response(LOGIN), account_with())
+        self.assertEqual(
+            (await restored.book_appointment(**BOOKING, procedure_code="WB")).status,
+            "unknown",
+        )
+        self.assertEqual(booking_calls(session), [])
+
+    async def test_explicit_rejection_allows_later_retry_after_reload(self):
+        api, _ = self.make_client(Response(LOGIN), account_with(), Response(status=409))
+        self.assertEqual((await api.book_appointment(**BOOKING)).status, "rejected")
+        restored, session = self.make_client(
+            Response(LOGIN), account_with(), Response(APPOINTMENT)
+        )
+        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "confirmed")
+        self.assertEqual(len(booking_calls(session)), 1)
+
+    async def test_disk_failure_prevents_post(self):
+        api, session = self.make_client(Response(LOGIN), account_with())
+        with patch(
+            "custom_components.blood_donor.booking_journal.write_utf8_file_atomic",
+            side_effect=OSError("synthetic write failure"),
+        ):
+            with self.assertRaises(BookingStorageError):
+                await api.book_appointment(**BOOKING)
+        self.assertEqual(booking_calls(session), [])
+
+    async def test_corrupt_guard_fails_closed(self):
+        Path(self.path).write_text("{not valid json")
+        api, session = self.make_client(Response(LOGIN))
+        with self.assertRaises(BookingStorageError):
+            await api.book_appointment(**BOOKING)
+        self.assertEqual(booking_calls(session), [])
+
+    async def test_unloaded_api_cannot_submit_booking(self):
+        api, session = self.make_client()
+        await api.async_stop_bookings()
+        with self.assertRaises(BloodDonorError):
+            await api.book_appointment(**BOOKING)
+        session.request.assert_not_awaited()
+
+    async def test_slot_expiry_during_atomic_write_prevents_post(self):
+        api, session = self.make_client(Response(LOGIN), account_with())
+        original = api._journal.async_update
+
+        async def delayed_update(*args, **kwargs):
+            await original(*args, **kwargs)
+            if kwargs["present"]:
+                self.clock.return_value = datetime(2026, 12, 16, 13, tzinfo=UTC)
+
+        with patch.object(api._journal, "async_update", side_effect=delayed_update):
+            self.assertEqual((await api.book_appointment(**BOOKING)).status, "rejected")
+        self.assertEqual(booking_calls(session), [])

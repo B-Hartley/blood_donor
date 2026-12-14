@@ -25,6 +25,7 @@ from homeassistant.helpers import config_validation as cv
 from .api import (
     AuthenticationError,
     BloodDonorError,
+    BookingStorageError,
     CannotConnect,
     InvalidResponse,
     RateLimited,
@@ -167,6 +168,8 @@ def api_error_message(error: Exception) -> str:
     """Map error types to fixed text, never to the upstream body or exception text."""
     if isinstance(error, AuthenticationError):
         return "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
+    if isinstance(error, BookingStorageError):
+        return "Blood Donor booking safety record unavailable. No new booking request was sent."
     if isinstance(error, RateLimited):
         return "The Blood Donor service is rate limiting requests. Wait before making another request."
     if isinstance(error, CannotConnect):

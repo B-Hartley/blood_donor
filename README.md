@@ -39,7 +39,7 @@ supported.
 
 ### Updating from 1.4.x
 
-The 1.5.0 changes retain the donor-based entity unique IDs and existing registered
+The 1.5.1 changes retain the donor-based entity unique IDs and existing registered
 entity IDs. Legacy entries acquire their verified account identity on their first
 successful refresh. A duplicate entry for the same donor is rejected rather than
 silently sharing entities. If duplicates already exist, retain the entry used by
@@ -191,10 +191,17 @@ after showing the notification. When using `response_variable`, inspect `success
 and `status` before subsequent actions. Preview success describes a found candidate,
 not a confirmed booking.
 
-Identical concurrent bookings share a result. Uncertain submissions remain blocked
-from automatic replay for that client's lifetime. This guard is in memory; a reload
-or restart removes it. It is not provider-side idempotency or an absolute guarantee
-against duplicates. Booking, cancellation and final account verification remain
+Identical concurrent bookings share a result. Before sending a booking POST, the
+integration writes a private, atomic safety record for the selected account and
+slot. A reload or restart does not clear the record. A matching restored record
+permits provider readback only, not another POST, even if the requested procedure
+has changed. An unreadable safety file or failed write blocks new submissions.
+If the provider cannot confirm a restored record (including a cancellation after
+a restart), use the official website to verify or manage the appointment. Past
+records are pruned on subsequent writes. Explicit removal of the config entry
+deletes its guard. Restoring an older backup, removing or editing the storage file,
+or changing the account entry can lose the protection. It is not provider-side
+idempotency or an absolute guarantee against duplicates. Booking, cancellation and final account verification remain
 available on the official website; this integration provides no cancellation action.
 
 ## Calendar and automation

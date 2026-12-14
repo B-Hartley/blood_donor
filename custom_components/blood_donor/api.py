@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import aiohttp
 
+from .booking_journal import BookingJournal, JournalUnavailable
 from .utils import (
     appointment_is_active,
     appointment_is_cancelled,
@@ -57,6 +58,12 @@ class InvalidResponse(BloodDonorError):
     """The service returned an unusable response."""
 
     message = "The Blood Donor service returned an invalid response."
+
+
+class BookingStorageError(BloodDonorError):
+    """The local write-ahead booking guard cannot be trusted."""
+
+    message = "Booking safety record unavailable. No new booking request was sent."
 
 
 class RateLimited(BloodDonorError):
@@ -216,7 +223,12 @@ class BloodDonorApi:
     """Authenticated requests and serialized booking for one donor account."""
 
     def __init__(
-        self, session: aiohttp.ClientSession, username: str, password: str
+        self,
+        session: aiohttp.ClientSession,
+        username: str,
+        password: str,
+        *,
+        journal: BookingJournal | None = None,
     ) -> None:
         self._session = session
         self._username = username
@@ -226,6 +238,8 @@ class BloodDonorApi:
         self._procedure_type = ""
         self._auth_lock = asyncio.Lock()
         self._booking_lock = asyncio.Lock()
+        self._journal = journal
+        self._booking_stopped = False
         self._booking_attempts: dict[tuple[str, ...], _BookingAttempt] = {}
 
     @property
@@ -513,17 +527,51 @@ class BloodDonorApi:
         return await self._reconcile_booking(payload)
 
     def _make_room_for_attempt(self) -> None:
-        """Bound memory while retaining every unresolved or confirmed submission."""
+        """Bound memory without evicting unresolved future submissions."""
         if len(self._booking_attempts) < _MAX_BOOKING_ATTEMPTS:
             return
+        today = _utcnow().date().isoformat()
         self._booking_attempts = {
             key: attempt
             for key, attempt in self._booking_attempts.items()
-            if attempt.result.status != "rejected"
+            if attempt.result.status != "rejected" and key[1][:10] >= today
         }
         if len(self._booking_attempts) >= _MAX_BOOKING_ATTEMPTS:
             # Never evict an unknown result merely to permit another write.
             raise BloodDonorError()
+
+    async def async_stop_bookings(self) -> None:
+        """Reject stale action references and drain writes before entry reload."""
+        self._booking_stopped = True
+        async with self._booking_lock:
+            pass
+
+    async def _has_durable_attempt(self, key: tuple[str, ...]) -> bool:
+        if self._journal is None:
+            return False
+        try:
+            return await self._journal.async_contains(key)
+        except JournalUnavailable:
+            raise BookingStorageError() from None
+
+    async def _mark_durable_attempt(self, key: tuple[str, ...]) -> None:
+        if self._journal is not None:
+            try:
+                await self._journal.async_update(
+                    key, _utcnow().date().isoformat(), present=True
+                )
+            except JournalUnavailable:
+                raise BookingStorageError() from None
+
+    async def _clear_rejected_attempt(self, key: tuple[str, ...]) -> None:
+        if self._journal is not None:
+            try:
+                await self._journal.async_update(
+                    key, _utcnow().date().isoformat(), present=False
+                )
+            except JournalUnavailable:
+                # Preserve the pre-write guard on disk rather than risk replay.
+                _LOGGER.warning("Blood Donor booking safety record could not be cleared")
 
     async def book_appointment(
         self,
@@ -538,11 +586,14 @@ class BloodDonorApi:
 
         A rejected call can be explicitly retried later. Calls already waiting
         for that same attempt share its result. Unknown submissions remain
-        blocked for this client's lifetime until readback confirms success.
-        Later confirmed calls check fresh state before making another submission.
+        blocked until positive readback. A private write-ahead guard survives
+        reloads; a restored marker can only be followed by a read, never a POST.
+        Later confirmed calls in this client check fresh state before rebooking.
         """
         started_at = monotonic()
         async with self._booking_lock:
+            if self._booking_stopped:
+                raise BloodDonorError()
             await self._ensure_login()
             payload = {
                 "sessionID": _identifier(session_id),
@@ -554,6 +605,12 @@ class BloodDonorApi:
             }
             key = tuple(payload.values())
             previous = self._booking_attempts.get(key)
+            if await self._has_durable_attempt(key) and (
+                previous is None or previous.result.status == "rejected"
+            ):
+                # A restart or changed procedure loses in-memory detail, not
+                # the fact that a POST may already have reached the provider.
+                return await self._reconcile_booking(payload)
             if previous and previous.result.status == "unknown":
                 previous.result = await self._reconcile_booking(payload)
                 previous.completed_at = monotonic()
@@ -576,6 +633,12 @@ class BloodDonorApi:
                 return _EXPIRED_BOOKING
 
             self._make_room_for_attempt()
+            await self._mark_durable_attempt(key)
+            # An atomic disk write may take time. Re-check the slot after it.
+            if start <= _utcnow() or self._booking_stopped:
+                await self._clear_rejected_attempt(key)
+                return _EXPIRED_BOOKING if not self._booking_stopped else _REJECTED_BOOKING
+
             # Record uncertainty before starting the request: cancellation may
             # occur after the server accepts it but before any reply is received.
             attempt = _BookingAttempt(_UNKNOWN_BOOKING, monotonic())
@@ -586,7 +649,10 @@ class BloodDonorApi:
                 # An explicit rejection before the mutation may be retried by
                 # a later action after credentials/rate limiting are resolved.
                 del self._booking_attempts[key]
+                await self._clear_rejected_attempt(key)
                 raise
             attempt.result = result
             attempt.completed_at = monotonic()
+            if result.status == "rejected":
+                await self._clear_rejected_attempt(key)
             return result

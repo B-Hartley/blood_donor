@@ -1,5 +1,7 @@
 """The Blood Donor integration."""
 
+import logging
+
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
@@ -8,11 +10,20 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import BloodDonorApi
+from .booking_journal import BookingJournal
 from .const import DOMAIN, PLATFORMS
 from .coordinator import BloodDonorConfigEntry, BloodDonorDataUpdateCoordinator
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+_LOGGER = logging.getLogger(__name__)
+
+
+def _booking_journal(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> BookingJournal:
+    """Keep the safety record scoped to one config entry."""
+    return BookingJournal(
+        hass, hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}.booking_guard")
+    )
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -27,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -
         async_get_clientsession(hass),
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
+        journal=_booking_journal(hass, entry),
     )
     coordinator = BloodDonorDataUpdateCoordinator(hass, api, entry)
     try:
@@ -58,4 +70,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -
 
 async def async_unload_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> bool:
     """Unload entities; the config entry owns coordinator shutdown callbacks."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
+    await entry.runtime_data.api.async_stop_bookings()
+    return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> None:
+    """Remove entry-owned local metadata only on explicit removal."""
+    try:
+        await _booking_journal(hass, entry).async_remove()
+    except OSError:
+        _LOGGER.warning("Blood Donor booking safety record could not be removed")

@@ -6,7 +6,9 @@
    mitigation records with the audit; do not blanket-ignore a scanner result.
 3. Check the configuration UI, reauthentication, entity identity and read-only
    account display on Home Assistant. Do not make a live donation booking as an
-   automatic smoke test. Review the changed behaviour documented for existing users.
+   automatic smoke test. Confirm the private booking guard's restart, removal
+   and disk-failure regressions pass with synthetic data. Review the changed
+   behaviour documented for existing users.
 4. Ensure the manifest version has increased and compile every integration module
    as required by `AGENTS.md`. Update release notes with behaviour changes and
    material limitations.

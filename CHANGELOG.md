@@ -1,6 +1,16 @@
 # Changelog
 
-## 1.5.0 — prepared, not yet released
+## 1.5.1 — prepared, not yet released
+
+- Persist a private write-ahead booking safety record across restart/reload.
+- Block new booking submissions when the safety record cannot be read or saved.
+- Prevent stale references to an unloaded account from issuing a booking.
+- Re-check slot expiry after the durable write; prune expired guard records.
+- Add offline restart, disk-failure, corruption and cancellation regressions.
+
+This supersedes the unpublished 1.5.0 candidate below.
+
+## 1.5.0 — prepared, superseded
 
 This change implements the integration audit tracked in #22, targeting the
 applicable Home Assistant Bronze quality requirements for a custom integration.

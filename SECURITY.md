@@ -40,8 +40,14 @@ appointment information; these are part of the user interface, not anonymized di
 Booking requests are serialized per account and are never automatically replayed.
 An uncertain booking is reconciled against the account's appointments. When confirmation
 is unavailable, check the official Blood Donor website before taking further action.
-The in-memory guard is lost on an integration reload or Home Assistant restart; it is
-not a provider-side idempotency guarantee.
+A private, atomically written file under Home Assistant's storage directory
+records a SHA-256 slot fingerprint and session date before any booking POST. It
+contains no credentials, tokens, raw provider responses or raw venue/session
+identifiers; the date and fingerprint are still account-related metadata. The
+guard survives normal restarts and reloads, fails closed if unreadable or unwritable,
+and is removed when the config entry is explicitly deleted. Backups or manual file
+removal can defeat it; this is not provider-side idempotency. A restored marker
+without positive readback must be checked on the official website.
 
 ## Dependencies and maintenance
 
