@@ -324,6 +324,7 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
             error_msg = f"Invalid booking helper parameters: {e}"
             _LOGGER.error(error_msg)
             persistent_notification.async_create(
+                hass,
                 error_msg,
                 title="Blood Donor Booking Helper Error",
                 notification_id="blood_donor_booking_helper_invalid_params"
@@ -335,7 +336,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
         if not (validated_data.get("target_date") or validated_data.get("target_day_of_week")):
             error_msg = "Either target_date or target_day_of_week must be provided"
             _LOGGER.error(error_msg)
-            hass.components.persistent_notification.async_create(
+            persistent_notification.async_create(
+                hass,
                 error_msg,
                 title="Blood Donor Booking Helper Error",
                 notification_id="blood_donor_booking_helper_missing_date"
@@ -438,7 +440,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
             if not sessions:
                 message = f"No sessions available for {target_date}."
                 _LOGGER.warning(message)
-                hass.components.persistent_notification.async_create(
+                persistent_notification.async_create(
+                    hass,
                     message,
                     title="Blood Donor Booking Helper",
                     notification_id="blood_donor_booking_helper"
@@ -469,7 +472,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
             if not available_sessions:
                 message = f"No available appointment slots found for {target_date}."
                 _LOGGER.warning(message)
-                hass.components.persistent_notification.async_create(
+                persistent_notification.async_create(
+                    hass,
                     message,
                     title="Blood Donor Booking Helper",
                     notification_id="blood_donor_booking_helper"
@@ -514,7 +518,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
             if not all_slots:
                 message = f"No available slots found within {tolerance_hours} hours of {target_time} on {target_date}."
                 _LOGGER.warning(message)
-                hass.components.persistent_notification.async_create(
+                persistent_notification.async_create(
+                    hass,
                     message,
                     title="Blood Donor Booking Helper",
                     notification_id="blood_donor_booking_helper"
@@ -574,7 +579,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
                     message += f"{best_slot['time_difference']:.1f} hours"
                     
                     # Notify user
-                    hass.components.persistent_notification.async_create(
+                    persistent_notification.async_create(
+                        hass,
                         message,
                         title="Blood Donor Appointment Booked",
                         notification_id="blood_donor_booking_helper_success"
@@ -593,7 +599,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
                     message += f"Attempted to book: {target_date} at {best_time_formatted}\n"
                     message += "Please try booking manually or try again later."
                     
-                    hass.components.persistent_notification.async_create(
+                    persistent_notification.async_create(
+                        hass,
                         message,
                         title="Blood Donor Booking Failed",
                         notification_id="blood_donor_booking_helper_failed"
@@ -638,7 +645,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
                 message += "  auto_book: true\n"
                 message += "```"
                 
-                hass.components.persistent_notification.async_create(
+                persistent_notification.async_create(
+                    hass,
                     message,
                     title="Blood Donor Best Available Appointment",
                     notification_id="blood_donor_booking_helper_result"
@@ -652,7 +660,8 @@ async def setup_booking_helper_service(hass: HomeAssistant) -> None:
         except Exception as error:
             error_msg = f"An error occurred while finding the best appointment: {str(error)}"
             _LOGGER.exception("Error in booking helper service: %s", error)
-            hass.components.persistent_notification.async_create(
+            persistent_notification.async_create(
+                hass,
                 error_msg,
                 title="Blood Donor Booking Helper Error",
                 notification_id="blood_donor_booking_helper_error"
