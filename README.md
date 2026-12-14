@@ -1,547 +1,266 @@
-# Blood Donor Integration for Home Assistant
+# Blood Donor for Home Assistant
 
-This custom integration allows you to monitor your blood donation appointments and donor details from the UK's Blood Donor service in Home Assistant, as well as check for available appointments and book new ones.
-Still developing this, so please put your thoughts and comments on this thread.....
-https://community.home-assistant.io/t/uk-blood-donation-custom-component/854704
+An unofficial custom integration for the NHS Blood and Transplant
+[Blood Donor website](https://my.blood.co.uk/). View appointments, donation credits
+and awards, search venues and available slots, and explicitly book an appointment.
+It uses the website's cloud API; a working internet connection and an existing
+Blood Donor account are required. Website changes can affect this integration.
 
-## Features
+## Requirements and installation
 
-- View your next scheduled appointment with date, time, and location
-- See all upcoming appointments
-- Monitor your donation credit count
-- Track award milestones and achievements
-- Find donation venues near your location
-- Check for available appointment slots at donation centers
-- View detailed time slots for specific sessions
-- Book new appointments directly from Home Assistant
-- View and track your appointments in Home Assistant Calendar
+Home Assistant **2025.1.0 or later** is required. Use the latest patched Home
+Assistant release for security; the minimum version is a compatibility baseline.
+The test matrix includes Home Assistant 2025.1.0 and 2026.12.2. There are no extra
+Python runtime packages: the client uses Home Assistant's managed `aiohttp`
+session and Python's standard library.
 
-## Installation
+The account must work at `my.blood.co.uk`. Register and resolve any account access
+or eligibility questions through the official service before configuring it here.
+This integration is for that service, not other UK nations' donation portals.
 
-### HACS (Home Assistant Community Store)
+### HACS
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?repository=https%3A%2F%2Fgithub.com%2FB-Hartley%2Fblood_donor%2F&owner=B-Hartley&category=Integration)
+1. In HACS, add `https://github.com/B-Hartley/blood_donor` as a custom repository
+   of type **Integration**, if it is not already listed.
+2. Download **Blood Donor** and restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration → Blood Donor**.
+4. Enter the email address and password for your Blood Donor account.
 
-1. Make sure you have [HACS](https://hacs.xyz/) installed
-2. Click the badge above or add this repository as a custom repository in HACS:
-   - Go to HACS > Integrations
-   - Click the three dots in the upper right corner
-   - Select "Custom repositories"
-   - Add the URL of this repository
-   - Category: Integration
-   - Click "Add"
-3. Search for "Blood Donor" in HACS and install it
-4. Restart Home Assistant
+Credentials and the donor identity are checked before the account is added. If
+credentials later stop working, use the reauthentication prompt in Devices &
+services. Reauthentication retains the account and its existing entities.
 
-### Manual Installation
+### Manual installation
 
-1. Copy the `blood_donor` folder to your Home Assistant's `custom_components` directory
-2. Restart Home Assistant
+Copy the repository's `custom_components/blood_donor` directory into
+`<config>/custom_components/blood_donor`, restart Home Assistant, and follow steps
+3–4 above. Configuration is through the UI; YAML account configuration is not
+supported.
 
-## Configuration
+### Updating from 1.4.x
 
-1. Go to Configuration > Integrations
-2. Click the "+ Add Integration" button
-3. Search for "Blood Donor"
-4. Enter your Blood Donor login credentials (email and password)
+The 1.5.1 changes retain the donor-based entity unique IDs and existing registered
+entity IDs. Legacy entries acquire their verified account identity on their first
+successful refresh. A duplicate entry for the same donor is rejected rather than
+silently sharing entities. If duplicates already exist, retain the entry used by
+your dashboards and automations and remove the duplicate through the UI.
 
-## Available Entities
+Action names remain the same. Review these deliberate safety changes:
 
-After setting up the integration, the following entities will be created:
+- Actions called by a signed-in user require a Home Assistant administrator.
+  System automations remain supported.
+- With multiple loaded accounts, supply `config_entry_id` explicitly.
+- Unknown action fields and invalid dates, times or numbers are rejected.
+- Automatic booking requires explicit consent and sufficient provider data.
+- A failed action raises an error. Booking responses distinguish rejection from
+  an unknown result; an uncertain booking must be checked on the official website.
 
-| Entity | Description |
-|--------|-------------|
-| `sensor.blood_donor_next_appointment` | Your next scheduled appointment date |
-| `sensor.blood_donor_donation_credit` | Your donation credit count |
-| `sensor.blood_donor_upcoming_appointments` | Count of scheduled appointments |
-| `sensor.blood_donor_award_state` | Your current award level |
-| `sensor.blood_donor_total_awards` | Number of donation awards received |
-| `sensor.blood_donor_next_milestone` | Your next award milestone |
-| `calendar.blood_donor_appointments` | Calendar containing all your blood donation appointments |
+## Entities and update behaviour
 
-## Calendar Integration
+Each account provides six sensors and one calendar. Entity IDs below are examples;
+existing user-customized IDs are retained. Select your actual entities in the UI.
 
-The Blood Donor integration automatically creates a calendar entity that displays all of your upcoming blood donation appointments. This calendar integrates with the standard Home Assistant calendar features, making it easy to view and manage your donation schedule.
+| Entity | Meaning |
+| --- | --- |
+| Next Appointment | UK date of the ongoing or next upcoming active appointment |
+| Donation Credit | Donation credits reported by the provider |
+| Upcoming Appointments | Number of ongoing and future active appointments |
+| Award State | Award state reported by the provider |
+| Total Awards | Award count reported by the provider |
+| Next Milestone | Next milestone, when both credits and a complete milestone list are known |
+| Appointments calendar | Existing appointments, sorted by their actual date and time |
 
-### Calendar Features
+The Next Appointment sensor includes `time`, `date_str`, `procedure`, `venue`,
+`address`, `postcode` and, when supplied, `next_possible_appointment`. The last
+attribute is the provider's earliest available appointment date; it is not a
+medical assessment by this integration. It remains available as an attribute when
+there are no bookings. Upcoming Appointments includes `all_appointments`.
 
-- View all upcoming donation appointments in the Home Assistant calendar view
-- Each appointment shows the donation type, venue, and full address
-- Appointment durations are automatically calculated based on donation type:
-  - Whole Blood: 45 minutes
-  - Platelet: 90 minutes
-  - Plasma: 60 minutes
-- Integrates with Home Assistant's calendar card, agenda view, and month view
-- Works with Google Calendar synchronization via the Home Assistant Google Calendar integration
+Award State includes `achieved_awards`, `show_as_achievement` and `total_credits`.
+Next Milestone includes `next_milestone_credits`, `next_milestone_title`,
+`current_credits`, `credits_needed` and `progress_percentage` when known.
 
-### Using the Calendar
+Routine polling is every 24 hours. Polling becomes hourly from four hours before
+an appointment until eight hours after its estimated end. A separate timer wakes
+the coordinator at that boundary, so a daily poll cannot skip an approaching
+appointment. Old appointments do not keep hourly polling active indefinitely.
 
-Access your blood donation appointments in several ways:
+Appointment times are interpreted in **Europe/London**, including British Summer
+Time; Home Assistant can display calendar events in its configured time zone.
+Calendar durations are display estimates retained from earlier versions: 45 minutes
+for whole blood, 90 for platelets, and 60 for plasma. They are not a provider promise
+about how long your visit will take.
 
-1. **Calendar Card**: Add the calendar card to your dashboard
-   ```yaml
-   type: calendar
-   entities:
-     - calendar.blood_donor_appointments
-   ```
+A failed account update makes its entities unavailable. If only awards fail, the
+healthy account and appointment sensors continue working. Missing or malformed
+values remain unknown; they are not converted to zero awards or a completed
+milestone. Healthy appointment records remain usable when a neighbouring record
+is malformed; a count is unknown if the full list cannot be established.
 
-2. **Calendar View**: Go to the Calendar tab in Home Assistant to see your appointments alongside other calendars
+## Actions
 
-3. **Agenda Card**: Use the agenda card to see a list of upcoming appointments
-   ```yaml
-   type: custom:atomic-calendar-revive
-   entities:
-     - calendar.blood_donor_appointments
-   ```
+All six actions accept optional `config_entry_id`, the Home Assistant configuration
+entry for the account, not a donor number. The action UI provides an account
+selector. You can omit it when exactly one account is loaded. A missing, unloaded,
+wrong-domain or ambiguous target is rejected before any API request.
 
-### Calendar Automation Examples
+All actions support optional response data using `response_variable` in a script
+or automation. Search results and booking outcomes also create an account-scoped
+persistent notification. `refresh` returns its success status without a search
+notification. API and validation errors appear in the action/automation trace.
 
-You can create automations based on your donation appointments:
+| Action | Required fields | Optional fields and defaults |
+| --- | --- | --- |
+| `blood_donor.refresh` | None | `config_entry_id` |
+| `blood_donor.venue_search` | `search_criteria` (postcode or location) | `config_entry_id`, `procedure_code` (all), `start_date` (today), `max_distance` (20 miles, 0–500) |
+| `blood_donor.available_appointments` | `venue_id` | `config_entry_id`, `procedure_code` (all), `start_date` (today), `end_date` (90 days after start; maximum range 366 days) |
+| `blood_donor.session_slots` | `session_id`, `session_date` | `config_entry_id`, `procedure_code` (all), `venue_id` (otherwise use this account's matching session cache) |
+| `blood_donor.book_appointment` | `session_id`, `session_date`, `session_time`, `venue_id` | `config_entry_id`, `procedure_code` (provider default) |
+| `blood_donor.booking_helper` | `venue_id` and exactly one of `target_date` or `target_day_of_week` | `config_entry_id`, `target_time` (12:55), `tolerance_hours` (2, range 0–12), `procedure_code` (provider default), `auto_book` (false), `min_days_from_last_appointment` (14 days, range 0–365; personal spacing preference) |
 
-```yaml
-# Morning notification on the day of donation
-automation:
-  - alias: "Blood Donation Day Reminder"
-    trigger:
-      platform: calendar
-      event: start
-      entity_id: calendar.blood_donor_appointments
-      offset: "-0:00:00"
-    action:
-      service: notify.mobile_app
-      data:
-        title: "Blood Donation Today"
-        message: "Don't forget your blood donation appointment today at {{ trigger.calendar_event.start_time_datetime.strftime('%-I:%M %p') }}
-                  at {{ trigger.calendar_event.location }}."
-```
+Use `YYYY-MM-DD` dates. `session_date` also accepts the existing ISO-midnight
+format, for example `2027-01-20T00:00:00`. Slot times accept `T1255`, `12:55` or
+`12:55:00`; nonzero seconds and invalid clocks are rejected. Weekdays are English
+names, for example `wednesday`. Procedure codes include `WB`, `PLT` and `PLS` when
+they are offered by your account/provider. Leaving the code empty uses the default
+for booking or an unfiltered search where supported.
 
-```yaml
-# Pre-donation hydration reminder
-automation:
-  - alias: "Blood Donation Hydration Reminder"
-    trigger:
-      platform: calendar
-      event: start
-      entity_id: calendar.blood_donor_appointments
-      offset: "-6:00:00"
-    action:
-      service: notify.mobile_app
-      data:
-        title: "Hydration Reminder"
-        message: "Your blood donation is in 6 hours. Remember to drink plenty of water!"
-```
-
-## Services
-
-The integration provides several services to interact with the Blood Donor website:
-
-| Service | Description |
-|---------|-------------|
-| `blood_donor.refresh` | Refresh data from the Blood Donor service |
-| `blood_donor.venue_search` | Find donation venues near a specified location |
-| `blood_donor.available_appointments` | Check for available appointment slots at a donation venue |
-| `blood_donor.session_slots` | Get detailed time slots for a specific session |
-| `blood_donor.book_appointment` | Book a new blood donation appointment |
-| `blood_donor.booking_helper` | Find and book the closest appointment to a target time |
-
-### Finding Donation Venues Near You
-
-Before booking an appointment, you might want to find the closest donation venues to your location. Use the venue search service:
+### Search, then inspect slots
 
 ```yaml
-service: blood_donor.venue_search
+action: blood_donor.available_appointments
 data:
-  search_criteria: "BS1 1AB"  # Your postcode or a location name
-  procedure_code: "PLT"  # Optional - filter by donation type code
-  max_distance: 20  # Optional - maximum distance in miles (default: 20)
+  config_entry_id: YOUR_CONFIG_ENTRY_ID
+  venue_id: TB78A
+  start_date: "2027-01-01"
+  end_date: "2027-01-31"
+  procedure_code: PLT
+response_variable: available
 ```
 
-This will create a notification showing available venues with their addresses, distances, and venue IDs. You can then use these venue IDs with other services to check appointments.
+Use a returned session ID/date in `blood_donor.session_slots`. Supplying `venue_id`
+is recommended when calling it independently. The notification provides a quoted
+YAML example with the selected account and actual returned session values.
 
-### Checking Available Appointments
-
-To check for available appointments at a donation venue:
+### Preview the best matching appointment
 
 ```yaml
-service: blood_donor.available_appointments
+action: blood_donor.booking_helper
 data:
-  venue_id: "TB78A"  # Bristol Donor Centre
-  start_date: "2025-03-01"
-  end_date: "2025-06-01"
-  procedure_code: "PLT"  # Optional - for platelet donations
-```
-
-This will create a notification showing available dates with their time periods.
-
-### Viewing Detailed Slot Times
-
-Once you find an available date, you can check the specific time slots:
-
-```yaml
-service: blood_donor.session_slots
-data:
-  session_id: "CS3XZG"  # From the available appointments notification
-  session_date: "2025-03-05T00:00:00"  # From the available appointments notification
-```
-
-This will show you the exact appointment times available for booking.
-
-### Booking an Appointment
-
-After finding an available slot, you can book it directly:
-
-```yaml
-service: blood_donor.book_appointment
-data:
-  session_id: "CS3XZG"
-  session_date: "2025-03-05T00:00:00"
-  session_time: "T0820"
-  venue_id: "TB78A"
-  procedure_code: "PLT"  # Optional
-```
-
-## Attributes
-
-The `sensor.blood_donor_next_appointment` entity includes the following attributes:
-
-- `venue`: The name of the donation venue
-- `time`: The appointment time (in 12-hour format)
-- `procedure`: The type of donation (e.g., Whole Blood, Platelet)
-- `address`: The full address of the venue
-- `postcode`: The postcode of the venue
-- `next_possible_appointment`: The earliest date you're eligible to donate again
-
-The `sensor.blood_donor_upcoming_appointments` entity includes:
-
-- `all_appointments`: A list of all upcoming appointments with date, time, venue, and procedure
-
-## Common Venue IDs
-
-| Venue ID | Location |
-|----------|----------|
-| TB78A | Bristol Donor Centre |
-| CV0CI | Reading Donor Centre |
-
-## Automation Examples
-
-### Weekly Check for Available Appointments
-
-```yaml
-automation:
-  - alias: "Check Blood Donor Appointments Weekly"
-    trigger:
-      platform: time
-      at: "08:00:00"
-    condition:
-      condition: time
-      weekday:
-        - mon
-    action:
-      service: blood_donor.available_appointments
-      data:
-        venue_id: "TB78A"
-        start_date: "{{ now().date() }}"
-        end_date: "{{ (now() + timedelta(days=90)).date() }}"
-```
-
-### Find Nearby Donation Venues When Home Location Changes
-
-```yaml
-automation:
-  - alias: "Find Blood Donation Venues Near Home"
-    trigger:
-      platform: state
-      entity_id: person.your_person
-    condition:
-      - condition: template
-        value_template: "{{ trigger.to_state.state == 'home' }}"
-      - condition: template
-        value_template: "{{ trigger.from_state.state != 'home' }}"
-    action:
-      service: blood_donor.venue_search
-      data:
-        search_criteria: "{{ states('sensor.home_postcode') }}"
-        procedure_type: "Whole Blood"
-        max_distance: 15
-```
-
-## Disclaimer
-
-This integration is not officially affiliated with or endorsed by the NHS Blood and Transplant service. Use at your own risk.
-
-## Support
-
-If you encounter any issues or have questions, please open an issue on the GitHub repository.
-
-
-# Enhanced Blood Donor Booking Helper
-
-The Booking Helper service has been enhanced with a day-of-week option, making it even more flexible for scheduling your blood donations. Now you can specify either a specific date or your preferred day of the week.
-
-## Using the Day of Week Feature
-
-Instead of picking a specific date, you can now tell the system that you prefer to donate on a particular day of the week, for example, "I prefer to donate on Wednesdays." The system will automatically find the next eligible Wednesday for you to donate.
-
-### Basic Usage with Day of Week
-
-```yaml
-service: blood_donor.booking_helper
-data:
-  venue_id: "TB78A"
-  target_day_of_week: "wednesday"  # Instead of target_date
-  target_time: "13:00"
+  config_entry_id: YOUR_CONFIG_ENTRY_ID
+  venue_id: TB78A
+  target_day_of_week: wednesday
+  target_time: "12:55"
   tolerance_hours: 2
   min_days_from_last_appointment: 14
-  procedure_code: "PLT"
   auto_book: false
+response_variable: suggestion
 ```
 
-This will:
-1. Find the next Wednesday that is at least 14 days after your last appointment
-2. Look for available slots on that date within 2 hours of 1:00 PM
-3. Show you the best match
+To choose a specific date, replace `target_day_of_week` with `target_date`.
+Providing both is an error. Preview is the default and makes no booking request.
+The strings `"false"`, `"off"` and `"0"` are treated as false rather than consent.
+Set `auto_book: true` only when you intend to create the suggested appointment.
 
-### How It Works
+The minimum-days setting is a **personal scheduling preference**, not an NHS rule
+or a calculated medical donation interval. No appointment is invented as a fallback
+when history is missing. Future and cancelled appointments are not treated as
+completed donations. Automatic booking is blocked if the information needed to
+apply the requested spacing or the provider's eligibility date is unavailable.
+A preview can explain those limitations without booking. Set the preference to
+zero only if you intentionally do not want it applied; provider eligibility is
+still required for automatic booking. The official service remains responsible
+for accepting an appointment and determining donation eligibility.
 
-The service analyzes:
-- Your donation history to find your last appointment
-- The minimum required days between donations (default: 14 days)
-- Your preferred day of the week
-- Your preferred time of day
+### Booking outcomes
 
-Then it calculates the next eligible date that matches your preferred day of the week and checks for available appointments.
+Both booking routes use one serialized client operation for the selected donor.
+A booking POST is never automatically replayed after a timeout or other ambiguous
+response. The client reads the account to look for the requested appointment.
 
-## Example Scenarios
+| `status` | Meaning and next step |
+| --- | --- |
+| `confirmed` | The provider acknowledged booking or a matching booked appointment was found. A later entity-refresh failure does not undo that result. |
+| `rejected` | The request was rejected locally (for example, an expired slot) or explicitly by the provider. Check availability and your account before another deliberate attempt. |
+| `unknown` | The request may have succeeded, but confirmation is unavailable. Check the official website before taking further action. |
 
-### Scenario 1: Finding the Next Wednesday Appointment
+Booking responses include `config_entry_id`, `success`, `status`, `message`,
+`appointment` and `error`. Only `confirmed` has `success: true`. If an automation
+does not consume a response, rejected or unknown booking outcomes raise an error
+after showing the notification. When using `response_variable`, inspect `success`
+and `status` before subsequent actions. Preview success describes a found candidate,
+not a confirmed booking.
+
+Identical concurrent bookings share a result. Before sending a booking POST, the
+integration writes a private, atomic safety record for the selected account and
+slot. A reload or restart does not clear the record. A matching restored record
+permits provider readback only, not another POST, even if the requested procedure
+has changed. An unreadable safety file or failed write blocks new submissions.
+If the provider cannot confirm a restored record (including a cancellation after
+a restart), use the official website to verify or manage the appointment. Past
+records are pruned on subsequent writes. Explicit removal of the config entry
+deletes its guard. Restoring an older backup, removing or editing the storage file,
+or changing the account entry can lose the protection. It is not provider-side
+idempotency or an absolute guarantee against duplicates. Booking, cancellation and final account verification remain
+available on the official website; this integration provides no cancellation action.
+
+## Calendar and automation
+
+Add the Appointments entity to a standard calendar card:
 
 ```yaml
-service: blood_donor.booking_helper
-data:
-  venue_id: "TB78A"
-  target_day_of_week: "wednesday"
-  target_time: "13:00"
-  auto_book: false
+type: calendar
+entities:
+  - calendar.blood_donor_appointments
 ```
 
-### Scenario 2: Auto-Booking a Weekend Appointment
+Home Assistant's standard calendar triggers and normal state/template conditions
+can be used with these entities. There are no additional integration-specific
+triggers or conditions. The calendar is read-only: it displays existing account
+appointments and does not itself book appointments. There is no automatic Google
+Calendar synchronization provided by this integration.
 
-```yaml
-service: blood_donor.booking_helper
-data:
-  venue_id: "TB78A"
-  target_day_of_week: "saturday"
-  target_time: "10:00"
-  tolerance_hours: 3
-  min_days_from_last_appointment: 21  # Ensure 3 weeks since last donation
-  auto_book: true
+## Privacy, troubleshooting and removal
+
+Credentials are stored in Home Assistant's configuration entry storage. Donor
+information may appear in entity state, history, action responses, persistent
+notifications and backups. Do not share unredacted copies publicly. Messages generated by this integration use fixed operational text without
+credentials, tokens, donor identifiers or raw account responses. Home Assistant
+core may include an entry title in its own logs; the default title is the account
+email address, so redact it when sharing logs. See [SECURITY.md](SECURITY.md) for permissions and reporting guidance.
+
+For connection problems, check the official website, internet access and Home
+Assistant logs. A credential rejection prompts reauthentication; a temporary
+outage is retried by Home Assistant. Rate limiting and malformed provider responses
+are reported separately. Avoid rapid automation retry loops and check the official
+account after an unknown booking outcome.
+
+To remove an account, open **Settings → Devices & services → Blood Donor**, choose
+its entry menu, and select **Delete**. This unloads its entities and cancels its
+polling timers. Deleting the integration does not cancel NHS appointments or delete
+the NHS account. Review dependent dashboards and automations. To uninstall the
+code entirely, remove it through HACS or delete `custom_components/blood_donor`
+after removing entries, then restart Home Assistant. Retained recorder history,
+backups and persistent notifications follow Home Assistant's own retention rules.
+
+## Quality and development
+
+The project targets the applicable **Home Assistant Bronze quality requirements**.
+This is a custom integration; it does not claim an official core Bronze certification.
+The [quality checklist](docs/quality-scale.md) maps each rule to implementation and
+verification. Audit work is tracked in [issue #22](https://github.com/B-Hartley/blood_donor/issues/22).
+
+Install `requirements_test.txt` in a Python 3.14 virtual environment and run:
+
+```sh
+python -m py_compile custom_components/blood_donor/*.py
+ruff check custom_components tests
+python -m coverage run -m pytest -q
+python -m coverage report
+python -m coverage report --include='*/config_flow.py' --fail-under=100
 ```
 
-## Service Parameters Explained
-
-| Parameter | Description |
-|-----------|-------------|
-| `venue_id` | The ID of the donation venue (e.g., "TB78A" for Bristol) |
-| `target_date` | A specific date for your appointment (use either this OR target_day_of_week) |
-| `target_day_of_week` | Your preferred day of the week (monday, tuesday, etc.) |
-| `target_time` | Your preferred time of day (HH:MM format) |
-| `tolerance_hours` | How many hours before/after your target time is acceptable |
-| `min_days_from_last_appointment` | Minimum number of days to ensure between appointments |
-| `procedure_code` | The type of donation (PLT for platelet, WB for whole blood, etc.) |
-| `auto_book` | Whether to automatically book the best available appointment |
-
-## Automation Examples
-
-### Weekly Check for Saturday Morning Appointments
-
-```yaml
-automation:
-  - alias: "Check for Weekend Blood Donation Slots"
-    trigger:
-      platform: time
-      at: "07:00:00"
-    condition:
-      condition: time
-      weekday:
-        - mon
-```
-
-
-# Blood Donor Milestones and Awards
-
-The integration now includes support for tracking your blood donation milestones and awards!
-
-## Award Sensors
-
-After setting up the integration, the following award-related entities will be created:
-
-| Entity | Description |
-|--------|-------------|
-| `sensor.blood_donor_award_state` | Your current award level (e.g., "250 Credits") |
-| `sensor.blood_donor_total_awards` | Number of donation awards received |
-| `sensor.blood_donor_next_milestone` | Your next award milestone |
-
-## Award Attributes
-
-The `sensor.blood_donor_award_state` entity includes the following attributes:
-
-- `show_as_achievement`: Whether to show the award as an achievement
-- `achieved_awards`: A list of all awards achieved with title, credit criteria, and awarded date
-- `total_credits`: Total donation credits accumulated
-
-The `sensor.blood_donor_next_milestone` entity includes:
-
-- `next_milestone_credits`: The credit requirement for your next milestone
-- `credits_needed`: How many more credits needed to reach the next milestone
-- `progress_percentage`: Your progress toward the next milestone as a percentage
-- `current_credits`: Your current total credits
-
-## Device Information
-
-The integration provides device information showing:
-- Your donation type (e.g., "Platelet Donor")
-- Your blood group (e.g., "A-")
-- Your registration date 
-
-## Lovelace Card
-
-You can use the `donor_awards_card.yaml` configuration to create a beautiful dashboard card displaying your award progress. This card requires:
-
-1. The [Mushroom](https://github.com/piitaya/lovelace-mushroom) card collection
-2. The [Bar Card](https://github.com/custom-cards/bar-card) custom card
-
-### Example Visualization
-
-The awards card shows:
-- Your current award state
-- Total credits and awards received
-- Progress bar to your next milestone
-- List of all achieved awards with dates
-
-### Installation
-
-1. Copy the `donor_awards_card.yaml` file to your Lovelace configuration
-2. Add it as a card to your dashboard:
-
-```yaml
-type: custom:vertical-stack-card
-cards:
-  !include donor_awards_card.yaml
-```
-
-## Badge Images
-
-For the best experience, create a folder called `blood_donor` in your Home Assistant's `www` folder and add a `donor_badges.png` image showing the badge designs.
-
-
-# Venue Search Feature
-
-The integration now includes a powerful venue search feature that allows you to find blood donation venues near any location in the UK.
-
-## How to Use Venue Search
-
-Use the venue search service to find donation venues near a specific location:
-
-```yaml
-service: blood_donor.venue_search
-data:
-  search_criteria: "BS1 1AB"  # Your postcode or location name
-  procedure_code: "PLT"       # Optional - specific donation type
-  start_date: "2025-03-01"     # Optional - check availability from this date
-  max_distance: 20             # Optional - maximum distance in miles
-```
-
-## What You'll Get
-
-The service returns a notification with detailed information about each venue found:
-
-- Venue name and ID
-- Distance from your search location
-- Full address and postcode
-- Type of venue (Donor Centre or Community Venue)
-- Date of the next available session
-- Types of donations supported (Whole Blood, Platelet, Plasma)
-
-## Service Parameters
-
-| Parameter | Description |
-|-----------|-------------|
-| `search_criteria` | Postcode or location name to search from (required) |
-| `procedure_code` | Filter by donation type code (e.g., "WB", "PLT", "PLS") |
-| `start_date` | Check for venue availability from this date |
-| `max_distance` | Maximum distance in miles (default: 20) |
-
-## Complete Donation Workflow
-
-The venue search integrates perfectly with the rest of the services to create a complete blood donation workflow:
-
-1. **Find venues**: Use `venue_search` to find donation venues near you
-2. **Check availability**: Use `available_appointments` to see available slots at a venue
-3. **View time slots**: Use `session_slots` to see detailed appointment times
-4. **Book appointment**: Use `book_appointment` to secure your preferred time
-5. **Or use the booking helper**: Alternatively, use `booking_helper` to find and book the best available slot
-
-## Examples
-
-### Finding Platelet Donation Locations
-
-```yaml
-service: blood_donor.venue_search
-data:
-  search_criteria: "Bristol"
-  procedure_code: "PLT"
-```
-
-### Finding Nearest Whole Blood Venue
-
-```yaml
-service: blood_donor.venue_search
-data:
-  search_criteria: "BS1 1AA"
-  procedure_code: "WB"
-  max_distance: 10
-```
-
-### Checking Available Venues in the Next Week
-
-```yaml
-service: blood_donor.venue_search
-data:
-  search_criteria: "BS1 1AA"
-  start_date: "{{ now().date() }}"
-```
-
-## Automation Ideas
-
-### Search for New Venues When Travel Plans Change
-
-```yaml
-automation:
-  - alias: "Find Blood Donation Venues at Destination"
-    trigger:
-      platform: state
-      entity_id: calendar.travel_plans
-    action:
-      service: blood_donor.venue_search
-      data:
-        search_criteria: "{{ trigger.to_state.attributes.location }}"
-        max_distance: 30
-```
-
-### Monthly Check of Multiple Venues
-
-```yaml
-automation:
-  - alias: "Check Multiple Donation Venues Monthly"
-    trigger:
-      platform: time
-      at: "09:00:00"
-    condition:
-      condition: time
-      day: "1"
-    action:
-      - service: blood_donor.venue_search
-        data:
-          search_criteria: "{{ states('person.user') }}"
-          max_distance: 25
-```
+Portable unit regressions also run with `python -m unittest discover -s tests -v`
+on both supported Home Assistant baselines. Tests under `tests/ha/` use the official
+`pytest-homeassistant` fixtures and exercise real flows, setup, entities, services
+and cleanup. Tests use synthetic data and never send requests to NHS services.

@@ -1,278 +1,275 @@
-# Services for the Blood Donor integration
-
+# All account actions require a Home Assistant administrator or an automation.
 refresh:
   name: Refresh
-  description: Refresh Blood Donor data
+  description: Refresh the selected Blood Donor account.
+  fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
 
 available_appointments:
-  name: Available Appointments
-  description: Retrieve available blood donation appointments for a venue
+  name: Available appointments
+  description: Find sessions with available appointments at a venue.
   fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
     venue_id:
       name: Venue ID
-      description: The ID of the donation venue (e.g., TB78A for Bristol Donor Centre)
+      description: The venue returned by venue search.
       required: true
-      example: "TB78A"
-      default: "TB78A"      
+      example: TB78A
       selector:
         text:
     start_date:
-      name: Start Date
-      description: Start date for appointment search (defaults to today)
-      required: false
-      example: "2025-03-01"
+      name: Start date
+      description: First search date. Defaults to today.
       selector:
         date:
     end_date:
-      name: End Date
-      description: End date for appointment search (defaults to 90 days after start date)
-      required: false
-      example: "2025-06-01"
+      name: End date
+      description: Last search date. Defaults to 90 days after the start; maximum span is 366 days.
       selector:
         date:
     procedure_code:
-      name: Procedure Code
-      description: Filter by donation type (leave empty for all types)
-      required: false
-      example: "PLT"
-      default: "PLT"      
+      name: Procedure code
+      description: Leave empty for the default search.
       selector:
         select:
           options:
-            - label: "All"
+            - label: Default
               value: ""
-            - label: "Whole Blood"
-              value: "WB"
-            - label: "Platelet"
-              value: "PLT"
-            - label: "Plasma"
-              value: "PLS"
+            - label: Whole blood
+              value: WB
+            - label: Platelet
+              value: PLT
+            - label: Plasma
+              value: PLS
 
 session_slots:
-  name: Session Slots
-  description: Retrieve detailed slot times for a specific session
+  name: Session slots
+  description: Find individual appointment times for a session.
   fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
     session_id:
       name: Session ID
-      description: The ID of the session (e.g., CS3XZG)
+      description: A session returned by available appointments.
       required: true
-      example: "CS3XZG"
       selector:
         text:
     session_date:
-      name: Session Date
-      description: The full date of the session in ISO format
+      name: Session date
+      description: The session date in YYYY-MM-DD or ISO midnight format.
       required: true
-      example: "2025-03-05T00:00:00"
+      example: "2027-01-06T00:00:00"
+      selector:
+        text:
+    venue_id:
+      name: Venue ID
+      description: Used in booking examples. May be omitted if this account has cached the same session and date.
       selector:
         text:
     procedure_code:
-      name: Procedure Code
-      description: Filter by donation type (leave empty for all types)
-      required: false
-      example: "PLT"
-      default: "PLT"      
+      name: Procedure code
+      description: Leave empty for the default search.
       selector:
         select:
           options:
-            - label: "All"
+            - label: Default
               value: ""
-            - label: "Whole Blood"
-              value: "WB"
-            - label: "Platelet"
-              value: "PLT"
-            - label: "Plasma"
-              value: "PLS"
+            - label: Whole blood
+              value: WB
+            - label: Platelet
+              value: PLT
+            - label: Plasma
+              value: PLS
 
 book_appointment:
-  name: Book Appointment
-  description: Book a blood donation appointment
+  name: Book appointment
+  description: Submit an explicitly selected appointment. An unknown result must be checked on blood.co.uk before any further attempt.
   fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
     session_id:
       name: Session ID
-      description: The ID of the session (e.g., CS3XZG)
+      description: The session containing the selected slot.
       required: true
-      example: "CS3XZG"
       selector:
         text:
     session_date:
-      name: Session Date
-      description: The full date of the session in ISO format
+      name: Session date
+      description: The session date in YYYY-MM-DD or ISO midnight format.
       required: true
-      example: "2025-03-05T00:00:00"
+      example: "2027-01-06T00:00:00"
       selector:
         text:
     session_time:
-      name: Session Time
-      description: The time of the appointment in the format T1255
+      name: Session time
+      description: The selected time in THHMM or HH:MM format, with whole-minute precision.
       required: true
-      example: "T1255"
+      example: T1255
       selector:
         text:
     venue_id:
       name: Venue ID
-      description: The ID of the donation venue
+      description: The venue for this session.
       required: true
-      example: "TB78A"
-      default: "TB78A"      
       selector:
         text:
     procedure_code:
-      name: Procedure Code
-      description: The type of donation (leave empty for default)
-      required: false
-      example: "PLT"
-      default: "PLT"      
+      name: Procedure code
+      description: Leave empty for the donor profile default.
       selector:
         select:
           options:
-            - label: "Default for your donor profile"
+            - label: Donor profile default
               value: ""
-            - label: "Whole Blood"
-              value: "WB"
-            - label: "Platelet"
-              value: "PLT"
-            - label: "Plasma"
-              value: "PLS"
+            - label: Whole blood
+              value: WB
+            - label: Platelet
+              value: PLT
+            - label: Plasma
+              value: PLS
 
 booking_helper:
-  name: Booking Helper
-  description: Find and book the closest appointment to a target time
+  name: Booking helper
+  description: Find the closest appointment to a preferred time. This planner does not decide medical eligibility. Automatic booking requires current provider eligibility and any requested spacing to be verifiable.
   fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
     venue_id:
       name: Venue ID
-      description: The ID of the donation venue
+      description: The venue to search.
       required: true
-      example: "TB78A"
-      default: "TB78A"
       selector:
         text:
     target_date:
-      name: Target Date
-      description: The specific date you want to donate (use either this or Target Day of Week)
-      required: false
-      default: "2025-03-05"
+      name: Target date
+      description: Choose exactly one date mode. An explicit date is never silently moved.
       selector:
         date:
     target_day_of_week:
-      name: Target Day of Week
-      description: The day of week you prefer to donate (use either this or Target Date)
-      required: false
-      default: "wednesday"
+      name: Target day of week
+      description: Choose this instead of a target date to find the next weekday allowed by the known constraints.
       selector:
         select:
           options:
-            - label: "Monday"
-              value: "monday"
-            - label: "Tuesday"
-              value: "tuesday"
-            - label: "Wednesday"
-              value: "wednesday"
-            - label: "Thursday"
-              value: "thursday"
-            - label: "Friday"
-              value: "friday"
-            - label: "Saturday"
-              value: "saturday"
-            - label: "Sunday"
-              value: "sunday"
+            - monday
+            - tuesday
+            - wednesday
+            - thursday
+            - friday
+            - saturday
+            - sunday
     target_time:
-      name: Target Time
-      description: Your preferred time of day
-      required: true
+      name: Target time
+      description: Preferred UK local time. Seconds, if supplied, must be zero.
       default: "12:55"
-      example: "12:55"
       selector:
         time:
     tolerance_hours:
-      name: Tolerance (hours)
-      description: How many hours before/after your target time is acceptable
-      required: false
-      default: 2.0
+      name: Tolerance
+      description: Hours before or after the preferred time, limited to the selected date.
+      default: 2
       selector:
         number:
-          min: 0.5
+          min: 0
           max: 12
           step: 0.5
           unit_of_measurement: hours
     min_days_from_last_appointment:
-      name: Minimum Days From Last Appointment
-      description: When using day of week, ensure this many days have passed since your last appointment
-      required: false
+      name: Personal spacing preference
+      description: Minimum whole days after a known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies.
       default: 14
       selector:
         number:
-          min: 1
-          max: 90
+          min: 0
+          max: 365
           step: 1
           unit_of_measurement: days
     procedure_code:
-      name: Procedure Code
-      description: The type of donation (leave empty for default)
-      required: false
-      example: "PLT"
-      default: "PLT"
+      name: Procedure code
+      description: Leave empty for the donor profile default.
       selector:
         select:
           options:
-            - label: "Default for your donor profile"
+            - label: Donor profile default
               value: ""
-            - label: "Whole Blood"
-              value: "WB"
-            - label: "Platelet"
-              value: "PLT"
-            - label: "Plasma"
-              value: "PLS"
+            - label: Whole blood
+              value: WB
+            - label: Platelet
+              value: PLT
+            - label: Plasma
+              value: PLS
     auto_book:
-      name: Auto Book
-      description: Automatically book the best available appointment
-      required: false
+      name: Auto book
+      description: Explicitly enable booking. The default only previews a candidate; missing eligibility or required history prevents automatic booking.
       default: false
       selector:
         boolean:
 
 venue_search:
-  name: Venue Search
-  description: Search for blood donation venues near a location
+  name: Venue search
+  description: Find donation venues near a postcode or location.
   fields:
+    config_entry_id:
+      name: Account
+      description: Required when more than one Blood Donor account is loaded.
+      selector:
+        config_entry:
+          integration: blood_donor
     search_criteria:
-      name: Search Criteria
-      description: Postcode or location name to search for nearby venues
+      name: Location
+      description: Postcode or location name.
       required: true
-      example: "BS1 1AB"
+      example: BS1 1AB
       selector:
         text:
-    procedure_code:
-      name: Procedure Code
-      description: Filter by donation type code
-      required: false
-      example: "PLT"
-      selector:
-        select:
-          options:
-            - label: "All"
-              value: ""
-            - label: "Whole Blood"
-              value: "WB"
-            - label: "Platelet"
-              value: "PLT"
-            - label: "Plasma"
-              value: "PLS"
     start_date:
-      name: Start Date
-      description: Date to check for venue availability (defaults to today)
-      required: false
-      example: "2025-03-01"
+      name: Start date
+      description: Date to check for availability. Defaults to today.
       selector:
         date:
     max_distance:
-      name: Maximum Distance
-      description: Maximum distance in miles to search for venues
-      required: false
-      default: 20.0
+      name: Maximum distance
+      description: Maximum known distance from the location, in miles.
+      default: 20
       selector:
         number:
-          min: 1
-          max: 100
+          min: 0
+          max: 500
           step: 1
           unit_of_measurement: miles
+    procedure_code:
+      name: Procedure code
+      description: Leave empty for the default search.
+      selector:
+        select:
+          options:
+            - label: Default
+              value: ""
+            - label: Whole blood
+              value: WB
+            - label: Platelet
+              value: PLT
+            - label: Plasma
+              value: PLS

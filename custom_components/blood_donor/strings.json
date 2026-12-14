@@ -8,14 +8,216 @@
         },
         "description": "Please enter your Blood Donor credentials.",
         "title": "Blood Donor Account"
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Blood Donor",
+        "description": "Sign in again with the same donor account. Your existing entities and automations will be retained.",
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid email address or password",
-      "unknown": "An unknown error occurred, please check the logs"
+      "unknown": "An unexpected account validation error occurred. See the integration logs.",
+      "cannot_connect": "Cannot connect to Blood Donor. Try again later.",
+      "rate_limited": "Blood Donor is limiting requests. Wait before trying again.",
+      "invalid_response": "Blood Donor returned an incomplete or invalid account response."
     },
     "abort": {
-      "already_configured": "This account is already configured"
+      "already_configured": "This account is already configured",
+      "reauth_successful": "Your Blood Donor credentials have been updated.",
+      "unique_id_mismatch": "Sign in with the original donor account."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_appointment": {
+        "name": "Next Appointment"
+      },
+      "donation_credit": {
+        "name": "Donation Credit"
+      },
+      "total_appointments": {
+        "name": "Upcoming Appointments"
+      },
+      "award_state": {
+        "name": "Award State"
+      },
+      "total_awards": {
+        "name": "Total Awards"
+      },
+      "next_milestone": {
+        "name": "Next Milestone"
+      }
+    },
+    "calendar": {
+      "appointments": {
+        "name": "Appointments"
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Refresh the selected Blood Donor account.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        }
+      }
+    },
+    "available_appointments": {
+      "name": "Available appointments",
+      "description": "Find sessions with available appointments at a venue.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        },
+        "venue_id": {
+          "name": "Venue ID",
+          "description": "The venue returned by venue search."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "First search date. Defaults to today."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last search date. Defaults to 90 days after the start; maximum span is 366 days."
+        },
+        "procedure_code": {
+          "name": "Procedure code",
+          "description": "Leave empty for the default search."
+        }
+      }
+    },
+    "session_slots": {
+      "name": "Session slots",
+      "description": "Find individual appointment times for a session.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        },
+        "session_id": {
+          "name": "Session ID",
+          "description": "A session returned by available appointments."
+        },
+        "session_date": {
+          "name": "Session date",
+          "description": "The session date in YYYY-MM-DD or ISO midnight format."
+        },
+        "venue_id": {
+          "name": "Venue ID",
+          "description": "Used in booking examples. May be omitted if this account has cached the same session and date."
+        },
+        "procedure_code": {
+          "name": "Procedure code",
+          "description": "Leave empty for the default search."
+        }
+      }
+    },
+    "book_appointment": {
+      "name": "Book appointment",
+      "description": "Submit an explicitly selected appointment. An unknown result must be checked on blood.co.uk before any further attempt.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        },
+        "session_id": {
+          "name": "Session ID",
+          "description": "The session containing the selected slot."
+        },
+        "session_date": {
+          "name": "Session date",
+          "description": "The session date in YYYY-MM-DD or ISO midnight format."
+        },
+        "session_time": {
+          "name": "Session time",
+          "description": "The selected time in THHMM or HH:MM format, with whole-minute precision."
+        },
+        "venue_id": {
+          "name": "Venue ID",
+          "description": "The venue for this session."
+        },
+        "procedure_code": {
+          "name": "Procedure code",
+          "description": "Leave empty for the donor profile default."
+        }
+      }
+    },
+    "booking_helper": {
+      "name": "Booking helper",
+      "description": "Find the closest appointment to a preferred time. This planner does not decide medical eligibility. Automatic booking requires current provider eligibility and any requested spacing to be verifiable.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        },
+        "venue_id": {
+          "name": "Venue ID",
+          "description": "The venue to search."
+        },
+        "target_date": {
+          "name": "Target date",
+          "description": "Choose exactly one date mode. An explicit date is never silently moved."
+        },
+        "target_day_of_week": {
+          "name": "Target day of week",
+          "description": "Choose this instead of a target date to find the next weekday allowed by the known constraints."
+        },
+        "target_time": {
+          "name": "Target time",
+          "description": "Preferred UK local time. Seconds, if supplied, must be zero."
+        },
+        "tolerance_hours": {
+          "name": "Tolerance",
+          "description": "Hours before or after the preferred time, limited to the selected date."
+        },
+        "min_days_from_last_appointment": {
+          "name": "Personal spacing preference",
+          "description": "Minimum whole days after a known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies."
+        },
+        "procedure_code": {
+          "name": "Procedure code",
+          "description": "Leave empty for the donor profile default."
+        },
+        "auto_book": {
+          "name": "Auto book",
+          "description": "Explicitly enable booking. The default only previews a candidate; missing eligibility or required history prevents automatic booking."
+        }
+      }
+    },
+    "venue_search": {
+      "name": "Venue search",
+      "description": "Find donation venues near a postcode or location.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Required when more than one Blood Donor account is loaded."
+        },
+        "search_criteria": {
+          "name": "Location",
+          "description": "Postcode or location name."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "Date to check for availability. Defaults to today."
+        },
+        "max_distance": {
+          "name": "Maximum distance",
+          "description": "Maximum known distance from the location, in miles."
+        },
+        "procedure_code": {
+          "name": "Procedure code",
+          "description": "Leave empty for the default search."
+        }
+      }
     }
   }
 }

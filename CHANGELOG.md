@@ -1,0 +1,51 @@
+# Changelog
+
+## 1.5.1 — prepared, not yet released
+
+- Persist a private write-ahead booking safety record across restart/reload.
+- Block new booking submissions when the safety record cannot be read or saved.
+- Prevent stale references to an unloaded account from issuing a booking.
+- Re-check slot expiry after the durable write; prune expired guard records.
+- Add offline restart, disk-failure, corruption and cancellation regressions.
+
+This supersedes the unpublished 1.5.0 candidate below.
+
+## 1.5.0 — prepared, superseded
+
+This change implements the integration audit tracked in #22, targeting the
+applicable Home Assistant Bronze quality requirements for a custom integration.
+
+### Safety and reliability
+
+- Replace broken timeout contexts with bounded standard-library async requests.
+- Validate authentication and account identity; bound GET auth retries, add
+  reauthentication, and prevent duplicate or silently switched donor accounts.
+- Remove raw account, credential and response content from integration logs/errors.
+- Centralize booking with a per-account lock, fresh account checks and distinct
+  confirmed/rejected/unknown results. Do not automatically replay booking POSTs.
+- Correct boolean consent and exact-date handling in the booking helper. Reject
+  conflicting modes, unknown fields and invalid clocks/numbers before requests.
+- Require explicit account selection when several accounts are loaded. Preserve
+  omitted targets for single-account automations. User-context actions require an
+  administrator; system automations continue to work.
+- Respect provider eligibility and optional personal spacing. Missing history
+  remains unknown and cannot silently authorize automatic booking.
+
+### Home Assistant quality
+
+- Store typed runtime data on the config entry; register actions independently of
+  account setup; clear entry timers and caches on unload and failed setup.
+- Preserve existing entity identities while using native sensor values and shared
+  device metadata. Handle partial/malformed provider data without invented values.
+- Order calendar/next appointments by full UK timestamp, and schedule refreshes at
+  appointment polling boundaries. Old appointments cannot force hourly polling.
+- Add optional structured responses for all six actions, alongside notifications.
+- Remove unused runtime dependencies, pin GitHub Actions and minimize permissions.
+- Add real Home Assistant flow/lifecycle/service regressions, minimum/current
+  compatibility checks and enforced complete config-flow coverage.
+- Rewrite installation, removal, action, privacy and eligibility documentation;
+  include a 20-rule Bronze checklist and release/security procedures.
+
+See README for the deliberately stricter action validation and booking behaviour.
+This version number is prepared for review; it does not indicate deployment or
+publication. Official core quality tiers are not claimed for a custom integration.

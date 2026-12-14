@@ -1,671 +1,434 @@
-"""Services for Blood Donor integration."""
-import logging
+"""Account actions for Blood Donor, using the shared API and runtime data."""
+
+from datetime import timedelta
+from typing import Any
+
 import voluptuous as vol
-from datetime import datetime, timedelta
-import async_timeout
-import json
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
-from homeassistant.core import HomeAssistant, ServiceCall, callback
-import homeassistant.helpers.config_validation as cv
-from homeassistant.components import persistent_notification
-
-from . import DOMAIN
 from .booking_helper import setup_booking_helper_service
-
-_LOGGER = logging.getLogger(__name__)
+from .const import DOMAIN
+from .service_helpers import (
+    action_example,
+    async_api_call,
+    async_refresh_after_booking,
+    async_refresh_checked,
+    async_resolve_entry,
+    booking_response,
+    display_text,
+    finite_number,
+    non_empty_string,
+    normalize_time,
+    notify_result,
+    provider_date,
+    provider_time,
+    raise_for_unconsumed_booking_failure,
+    safe_text,
+)
+from .utils import PROVIDER_TIME_ZONE
 
 SERVICE_REFRESH = "refresh"
 SERVICE_AVAILABLE_APPOINTMENTS = "available_appointments"
 SERVICE_SESSION_SLOTS = "session_slots"
 SERVICE_BOOK_APPOINTMENT = "book_appointment"
-SERVICE_VENUE_SEARCH = "venue_search"  # New service
+SERVICE_VENUE_SEARCH = "venue_search"
 
-SERVICE_SCHEMA_REFRESH = vol.Schema({})
+_TARGET = {vol.Optional("config_entry_id"): non_empty_string}
+_PROCEDURE = {vol.Optional("procedure_code", default=""): cv.string}
+SERVICE_SCHEMA_REFRESH = vol.Schema(_TARGET, extra=vol.PREVENT_EXTRA)
+SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS = vol.Schema(
+    {
+        **_TARGET,
+        **_PROCEDURE,
+        vol.Required("venue_id"): non_empty_string,
+        vol.Optional("start_date"): cv.date,
+        vol.Optional("end_date"): cv.date,
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+SERVICE_SCHEMA_SESSION_SLOTS = vol.Schema(
+    {
+        **_TARGET,
+        **_PROCEDURE,
+        vol.Required("session_id"): non_empty_string,
+        vol.Required("session_date"): provider_date,
+        vol.Optional("venue_id"): non_empty_string,
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+SERVICE_SCHEMA_BOOK_APPOINTMENT = vol.Schema(
+    {
+        **_TARGET,
+        **_PROCEDURE,
+        vol.Required("session_id"): non_empty_string,
+        vol.Required("session_date"): provider_date,
+        vol.Required("session_time"): provider_time,
+        vol.Required("venue_id"): non_empty_string,
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+SERVICE_SCHEMA_VENUE_SEARCH = vol.Schema(
+    {
+        **_TARGET,
+        **_PROCEDURE,
+        vol.Required("search_criteria"): non_empty_string,
+        vol.Optional("start_date"): cv.date,
+        vol.Optional("max_distance", default=20.0): lambda value: finite_number(
+            value, 500
+        ),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
 
-SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS = vol.Schema({
-    vol.Required("venue_id"): cv.string,
-    vol.Optional("start_date"): cv.date,
-    vol.Optional("end_date"): cv.date,
-    vol.Optional("procedure_code"): cv.string,
-})
 
-SERVICE_SCHEMA_SESSION_SLOTS = vol.Schema({
-    vol.Required("session_id"): cv.string,
-    vol.Required("session_date"): cv.string,
-    vol.Optional("procedure_code"): cv.string,
-    vol.Optional("venue_id"): cv.string,  # Add venue_id as an optional parameter
-})
+def available_sessions(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize availability summaries while skipping malformed individual rows."""
+    result = []
+    for session in sessions:
+        if not isinstance(session, dict):
+            continue
+        session_id = safe_text(session.get("sessionId"))
+        try:
+            session_date = provider_date(session.get("sessionDate"))
+        except vol.Invalid:
+            continue
+        periods = session.get("periods")
+        if not session_id or not isinstance(periods, list):
+            continue
+        available = [_period_summary(period) for period in periods]
+        available = [period for period in available if period is not None]
+        count = sum(period["available_slots"] for period in available)
+        if count:
+            result.append(
+                {
+                    "session_id": session_id,
+                    "session_date": session_date,
+                    "date": session_date[:10],
+                    "total_available": count,
+                    "periods": available,
+                }
+            )
+    return sorted(result, key=lambda item: (item["date"], item["session_id"]))
 
-SERVICE_SCHEMA_BOOK_APPOINTMENT = vol.Schema({
-    vol.Required("session_id"): cv.string,
-    vol.Required("session_date"): cv.string,
-    vol.Required("session_time"): cv.string,
-    vol.Required("venue_id"): cv.string,
-    vol.Optional("procedure_code"): cv.string,
-})
 
-# Schema for the new venue search service
-SERVICE_SCHEMA_VENUE_SEARCH = vol.Schema({
-    vol.Required("search_criteria"): cv.string,  # Could be postcode or location name
-    vol.Optional("procedure_code"): cv.string,   # e.g., "PLT", "WB", "PLS"
-    vol.Optional("start_date"): cv.date,
-    vol.Optional("max_distance"): cv.positive_float,  # in miles
-})
+def _period_summary(period: Any) -> dict[str, Any] | None:
+    if not isinstance(period, dict):
+        return None
+    try:
+        count = finite_number(period.get("availableSlots"), 100000)
+        if not count or not count.is_integer():
+            return None
+    except vol.Invalid:
+        return None
+    times: dict[str, str | None] = {}
+    for field, key in (("start_time", "startTime"), ("end_time", "endTime")):
+        try:
+            times[field] = normalize_time(period.get(key))
+        except vol.Invalid:
+            times[field] = None
+    return {**times, "available_slots": int(count)}
+
+
+def slot_summaries(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Expose only the fields needed to select an appointment."""
+    result = []
+    for slot in slots:
+        if not isinstance(slot, dict):
+            continue
+        try:
+            clock = normalize_time(slot.get("time"))
+        except vol.Invalid:
+            continue
+        result.append(
+            {
+                "time": clock,
+                "session_time": provider_time(clock),
+                "procedure_code": safe_text(slot.get("procedureCode")),
+                "procedure": safe_text(slot.get("procedureDescription")),
+                "last_one_available": slot.get("lastOneAvailable") is True,
+            }
+        )
+    return sorted(result, key=lambda item: (item["time"], item["procedure_code"]))
+
+
+def venue_summaries(
+    venues: list[dict[str, Any]], max_distance: float
+) -> list[dict[str, Any]]:
+    """Do not present an unknown distance as zero or copy raw account payloads."""
+    result = []
+    for item in venues:
+        if not isinstance(item, dict) or not isinstance(
+            venue := item.get("venue"), dict
+        ):
+            continue
+        try:
+            distance = finite_number(item.get("venueDistance"), max_distance)
+        except vol.Invalid:
+            continue
+        venue_id = safe_text(venue.get("venueId"))
+        if not venue_id:
+            continue
+        address = venue.get("address")
+        address = address if isinstance(address, dict) else {}
+        lines = address.get("lines")
+        lines = lines if isinstance(lines, list) else []
+        try:
+            next_session = provider_date(item.get("dateOfNextSession"))[:10]
+        except vol.Invalid:
+            next_session = None
+        result.append(
+            {
+                "venue_id": venue_id,
+                "venue_name": safe_text(venue.get("venueName")),
+                "distance_miles": distance,
+                "address": ", ".join(
+                    line for value in lines if (line := safe_text(value))
+                ),
+                "postcode": safe_text(address.get("postcode")),
+                "next_session": next_session,
+                "is_donor_centre": item.get("isDonorCentre") is True,
+                "is_community_centre": item.get("isCommunityCentre") is True,
+            }
+        )
+    return sorted(result, key=lambda item: (item["distance_miles"], item["venue_id"]))
 
 
 async def async_setup_services(hass: HomeAssistant) -> None:
-    """Set up services for Blood Donor integration."""
-    _LOGGER.debug("Setting up Blood Donor services")
+    """Register account actions once, including when no account can be loaded."""
 
-    # Check if services are already registered
-    if (hass.services.has_service(DOMAIN, SERVICE_REFRESH) and 
-        hass.services.has_service(DOMAIN, SERVICE_AVAILABLE_APPOINTMENTS) and
-        hass.services.has_service(DOMAIN, SERVICE_SESSION_SLOTS) and
-        hass.services.has_service(DOMAIN, SERVICE_BOOK_APPOINTMENT) and
-        hass.services.has_service(DOMAIN, SERVICE_VENUE_SEARCH)):
-        return
+    async def async_refresh(call: ServiceCall) -> dict[str, Any]:
+        entry = await async_resolve_entry(hass, call)
+        await async_refresh_checked(entry)
+        return {"config_entry_id": entry.entry_id, "success": True}
 
-    @callback
-    async def async_refresh_service(call: ServiceCall) -> None:
-        """Refresh Blood Donor data."""
-        _LOGGER.debug("Refresh service called")
-        coordinators = hass.data.get(DOMAIN, {})
-        
-        if not coordinators:
-            _LOGGER.warning("No Blood Donor coordinators found")
-            return
-            
-        _LOGGER.debug("Found %d coordinators to refresh", len(coordinators))
-        
-        for entry_id, coordinator in coordinators.items():
-            _LOGGER.debug("Refreshing coordinator for entry %s", entry_id)
-            await coordinator.async_refresh()
-    
-    @callback
-    async def async_available_appointments_service(call: ServiceCall) -> None:
-        """Get available appointments."""
-        _LOGGER.debug("Available appointments service called with: %s", call.data)
-        
-        coordinators = hass.data.get(DOMAIN, {})
-        if not coordinators:
-            _LOGGER.warning("No Blood Donor coordinators found")
-            return
-        
-        venue_id = call.data.get("venue_id")
-        
-        # Use provided dates or defaults
-        start_date = call.data.get("start_date")
-        if start_date is None:
-            start_date = datetime.now().date()
-        
-        end_date = call.data.get("end_date")
-        if end_date is None:
-            end_date = start_date + timedelta(days=90)  # Default to 90 days from start
-        
-        procedure_code = call.data.get("procedure_code", "")
-        
-        # Format dates as strings in the format the API expects
-        start_date_str = f"{start_date.isoformat()}T00:00:00"
-        end_date_str = f"{end_date.isoformat()}T00:00:00"
-        
-        _LOGGER.debug("Fetching appointments for venue %s from %s to %s", 
-                     venue_id, start_date_str, end_date_str)
-        
-        # Get the first coordinator (we just need its API for authentication)
-        coordinator = next(iter(coordinators.values()))
-        
-        try:
-            # Use the API client from the coordinator to make the request
-            if not coordinator.api._access_token:
-                await coordinator.api.login()
-                
-            if not coordinator.api._access_token:
-                _LOGGER.error("Failed to login to Blood Donor service")
-                return
-                
-            with async_timeout.timeout(30):
-                headers = {"Authorization": f"Bearer {coordinator.api._access_token}"}
-                session = coordinator.api._session
-                
-                # Build the URL with parameters
-                url = f"https://my.blood.co.uk/api/sessions/{venue_id}"
-                params = {
-                    "startDate": start_date_str,
-                    "endDate": end_date_str
-                }
-                
-                if procedure_code:
-                    params["procedureCode"] = procedure_code
-                
-                _LOGGER.debug("Making request to %s with params %s", url, params)
-                
-                response = await session.get(url, headers=headers, params=params)
-                
-                if response.status == 401:
-                    # Token expired, try to login again
-                    _LOGGER.debug("Token expired, logging in again")
-                    if await coordinator.api.login():
-                        return await async_available_appointments_service(call)
-                    _LOGGER.error("Re-login failed")
-                    return
-                
-                if response.status != 200:
-                    _LOGGER.error("Failed to get available appointments: %s", await response.text())
-                    return
-                
-                data = await response.json()
-                sessions = data.get("sessions", [])
-                
-                available_dates = {}
-                session_details = {}
-                
-                # Process the sessions to find available slots
-                for session in sessions:
-                    session_id = session.get("sessionId", "")
-                    session_date = session.get("sessionDate", "").split("T")[0]
-                    session_date_full = session.get("sessionDate", "")
-                    periods = session.get("periods", [])
-                    
-                    total_available = 0
-                    period_availability = []
-                    
-                    for period in periods:
-                        available_slots = int(period.get("availableSlots", 0))
-                        total_available += available_slots
-                        
-                        if available_slots > 0:
-                            start_time = period.get("startTime", "")
-                            end_time = period.get("endTime", "")
-                            
-                            # Format time nicely
-                            start_time_formatted = (f"{start_time[:2]}:{start_time[2:]}" 
-                                                 if len(start_time) >= 4 else start_time)
-                            end_time_formatted = (f"{end_time[:2]}:{end_time[2:]}" 
-                                               if len(end_time) >= 4 else end_time)
-                            
-                            period_info = {
-                                "start_time": start_time_formatted,
-                                "end_time": end_time_formatted,
-                                "available_slots": available_slots
-                            }
-                            period_availability.append(period_info)
-                    
-                    if total_available > 0:
-                        available_dates[session_date] = {
-                            "total_available": total_available,
-                            "periods": period_availability,
-                            "session_id": session_id,
-                            "session_date_full": session_date_full
-                        }
-                        
-                        # Store session details for later use
-                        session_details[session_id] = {
-                            "session_date": session_date_full,
-                            "total_available": total_available,
-                            "venue_id": venue_id,  # Store the venue_id with the session details
-                            "procedure_code": procedure_code  # Store procedure_code too for completeness
-                        }
-                
-                # Create persistent notification with the results
-                if available_dates:
-                    message = "## Available Blood Donation Appointments\n\n"
-                    
-                    for date, info in sorted(available_dates.items()):
-                        message += f"### {date} - {info['total_available']} slots\n"
-                        message += f"Session ID: {info['session_id']}\n\n"
-                        
-                        for period in info["periods"]:
-                            message += f"- {period['start_time']} to {period['end_time']}: {period['available_slots']} slots\n"
-                        
-                        message += "\nTo see detailed slot times, call the service with:\n"
-                        message += f"```yaml\nservice: blood_donor.session_slots\ndata:\n  session_id: \"{info['session_id']}\"\n  session_date: \"{info['session_date_full']}\"\n  venue_id: \"{venue_id}\"\n"
-                        if procedure_code:
-                            message += f"  procedure_code: \"{procedure_code}\"\n"
-                        message += "```\n\n"
-                else:
-                    message = "No available appointments found for the selected date range."
-                
-                # Store session details in Home Assistant for later reference
-                hass.data.setdefault(f"{DOMAIN}_sessions", {}).update(session_details)
-                
-                persistent_notification.async_create(
-                    hass,
-                    message,
-                    title="Blood Donor Available Appointments",
-                    notification_id=f"blood_donor_appointments_{venue_id}"
-                )
-                
-                _LOGGER.debug("Created notification with available appointments")
-                
-        except Exception as error:
-            _LOGGER.exception("Error fetching available appointments: %s", error)
-
-    @callback
-    async def async_session_slots_service(call: ServiceCall) -> None:
-        """Get detailed slot information for a specific session."""
-        _LOGGER.debug("Session slots service called with: %s", call.data)
-        
-        coordinators = hass.data.get(DOMAIN, {})
-        if not coordinators:
-            _LOGGER.warning("No Blood Donor coordinators found")
-            return
-        
-        session_id = call.data.get("session_id")
-        session_date = call.data.get("session_date")
-        procedure_code = call.data.get("procedure_code", "")
-        
-        # Get venue_id from the call data, or try to get it from stored session details
-        venue_id = call.data.get("venue_id")
-        
-        # If venue_id wasn't provided in the call, try to get it from stored session details
-        if not venue_id:
-            session_details = hass.data.get(f"{DOMAIN}_sessions", {}).get(session_id, {})
-            venue_id = session_details.get("venue_id", "TB78A")  # Default to TB78A if not found
-            _LOGGER.debug("Retrieved venue_id %s from stored session details", venue_id)
-        
-        _LOGGER.debug("Fetching slot details for session %s on %s", session_id, session_date)
-        
-        # Get the first coordinator (we just need its API for authentication)
-        coordinator = next(iter(coordinators.values()))
-        
-        try:
-            # Use the API client from the coordinator to make the request
-            if not coordinator.api._access_token:
-                await coordinator.api.login()
-                
-            if not coordinator.api._access_token:
-                _LOGGER.error("Failed to login to Blood Donor service")
-                return
-                
-            with async_timeout.timeout(30):
-                headers = {"Authorization": f"Bearer {coordinator.api._access_token}"}
-                session_obj = coordinator.api._session
-                
-                # Build the URL with parameters
-                url = f"https://my.blood.co.uk/api/appointments/{session_id}/slots"
-                params = {
-                    "sessionDate": session_date
-                }
-                
-                if procedure_code:
-                    params["procedureCode"] = procedure_code
-                
-                _LOGGER.debug("Making request to %s with params %s", url, params)
-                
-                response = await session_obj.get(url, headers=headers, params=params)
-                
-                if response.status == 401:
-                    # Token expired, try to login again
-                    _LOGGER.debug("Token expired, logging in again")
-                    if await coordinator.api.login():
-                        return await async_session_slots_service(call)
-                    _LOGGER.error("Re-login failed")
-                    return
-                
-                if response.status != 200:
-                    _LOGGER.error("Failed to get session slots: %s", await response.text())
-                    return
-                
-                data = await response.json()
-                _LOGGER.debug("Got slot data: %s", data)
-                
-                slots = data.get("slots", [])
-                
-                # Create persistent notification with the results
-                if slots:
-                    message = f"## Available Slots for Session {session_id}\n\n"
-                    message += f"Date: {session_date.split('T')[0]}\n"
-                    message += f"Venue ID: {venue_id}\n\n"
-                    
-                    for slot in slots:
-                        time_str = slot.get("time", "").replace("T", "")
-                        time_formatted = f"{time_str[:2]}:{time_str[2:]}" if len(time_str) >= 4 else time_str
-                        procedure = slot.get("procedureDescription", "")
-                        last_one = slot.get("lastOneAvailable", False)
-                        procedure_code_value = slot.get("procedureCode", "")
-                        
-                        message += f"- **{time_formatted}** - {procedure}"
-                        if last_one:
-                            message += " (Last available slot!)"
-                        
-                        # Add booking service call example with the correct venue_id
-                        message += f"\n  ```yaml\n  service: blood_donor.book_appointment\n  data:\n    session_id: \"{session_id}\"\n    session_date: \"{session_date}\"\n    session_time: \"T{time_str}\"\n    venue_id: \"{venue_id}\"\n"
-                        if procedure_code_value:
-                            message += f"    procedure_code: \"{procedure_code_value}\"\n"
-                        message += "  ```\n"
-                        
-                else:
-                    message = "No available slots found for this session."
-                
-                persistent_notification.async_create(
-                    hass,
-                    message,
-                    title=f"Blood Donor Appointment Slots - {session_date.split('T')[0]}",
-                    notification_id=f"blood_donor_slots_{session_id}"
-                )
-                
-                _LOGGER.debug("Created notification with session slots")
-                
-        except Exception as error:
-            _LOGGER.exception("Error fetching session slots: %s", error)
-
-    @callback
-    async def async_book_appointment_service(call: ServiceCall) -> None:
-        """Book a blood donation appointment."""
-        _LOGGER.debug("Book appointment service called with: %s", call.data)
-        
-        coordinators = hass.data.get(DOMAIN, {})
-        if not coordinators:
-            _LOGGER.warning("No Blood Donor coordinators found")
-            return
-        
-        session_id = call.data.get("session_id")
-        session_date = call.data.get("session_date")
-        session_time = call.data.get("session_time")
-        venue_id = call.data.get("venue_id")
-        procedure_code = call.data.get("procedure_code", "")
-        
-        _LOGGER.debug("Booking appointment for session %s on %s at %s", 
-                     session_id, session_date, session_time)
-        
-        # Get the first coordinator (we just need its API for authentication)
-        coordinator = next(iter(coordinators.values()))
-        
-        try:
-            # Use the API client from the coordinator to make the request
-            if not coordinator.api._access_token:
-                await coordinator.api.login()
-                
-            if not coordinator.api._access_token:
-                _LOGGER.error("Failed to login to Blood Donor service")
-                return
-                
-            with async_timeout.timeout(30):
-                headers = {
-                    "Authorization": f"Bearer {coordinator.api._access_token}",
-                    "Content-Type": "application/json"
-                }
-                session_obj = coordinator.api._session
-                
-                # Build the request payload
-                payload = {
-                    "sessionID": session_id,
-                    "sessionDate": session_date,
-                    "sessionTime": session_time,
-                    "venueId": venue_id,
-                    "procedureCode": procedure_code,
-                    "platform": "web"
-                }
-                
-                _LOGGER.debug("Making request to book appointment with payload: %s", payload)
-                
-                response = await session_obj.post(
-                    "https://my.blood.co.uk/api/appointments/book",
-                    headers=headers,
-                    json=payload
-                )
-                
-                if response.status == 401:
-                    # Token expired, try to login again
-                    _LOGGER.debug("Token expired, logging in again")
-                    if await coordinator.api.login():
-                        return await async_book_appointment_service(call)
-                    _LOGGER.error("Re-login failed")
-                    return
-                
-                response_text = await response.text()
-                _LOGGER.debug("Book appointment response: %s", response_text)
-                
-                if response.status != 200:
-                    _LOGGER.error("Failed to book appointment: %s", response_text)
-                    _LOGGER.error("Failed to book appointment: %s", response_text)
-                    persistent_notification.async_create(
-                        hass,
-                        f"Failed to book appointment: {response_text}",
-                        title="Blood Donor Appointment Booking Failed",
-                        notification_id="blood_donor_booking_failed"
-                    )
-                    return
-                
-                # Parse the response
-                try:
-                    data = await response.json()
-                    
-                    # Get appointment details
-                    status = data.get("status", "")
-                    time = data.get("time", "").replace("T", "")
-                    time_formatted = f"{time[:2]}:{time[2:]}" if len(time) >= 4 else time
-                    procedure = data.get("procedureDescription", "")
-                    venue_name = data.get("session", {}).get("venue", {}).get("venueName", "")
-                    
-                    appointment_date = session_date.split("T")[0]
-                    
-                    # Format a success message
-                    if status == "B":
-                        message = f"## Appointment Booked Successfully!\n\n"
-                        message += f"**Date:** {appointment_date}\n"
-                        message += f"**Time:** {time_formatted}\n"
-                        message += f"**Venue:** {venue_name}\n"
-                        message += f"**Procedure:** {procedure}\n\n"
-                        message += "Your appointment has been booked. Remember to prepare accordingly."
-                        
-                        persistent_notification.async_create(
-                            hass,
-                            message,
-                            title="Blood Donor Appointment Booked",
-                            notification_id="blood_donor_booking_success"
-                        )
-                        
-                        # Also trigger a refresh to update all entities with the new appointment
-                        await coordinator.async_refresh()
-                        
-                    else:
-                        persistent_notification.async_create(
-                            hass,
-                            f"Appointment booking returned status: {status}. Please check the Blood Donor website for details.",
-                            title="Blood Donor Appointment Booking Status",
-                            notification_id="blood_donor_booking_status"
-                        )
-                
-                except json.JSONDecodeError:
-                    _LOGGER.error("Failed to parse booking response")
-                    _LOGGER.error("Failed to parse booking response")
-                    persistent_notification.async_create(
-                        hass,
-                        "Failed to parse the booking response. Please check the Blood Donor website to verify if the appointment was booked.",
-                        title="Blood Donor Appointment Booking Error",
-                        notification_id="blood_donor_booking_error"
-                    )
-                
-        except Exception as error:
-            _LOGGER.exception("Error booking appointment: %s", error)
-            persistent_notification.async_create(
-                hass,
-                f"An error occurred while booking your appointment: {str(error)}",
-                title="Blood Donor Appointment Booking Error",
-                notification_id="blood_donor_booking_error"
+    async def async_available_appointments(call: ServiceCall) -> dict[str, Any]:
+        entry = await async_resolve_entry(hass, call)
+        start = call.data.get(
+            "start_date", dt_util.utcnow().astimezone(PROVIDER_TIME_ZONE).date()
+        )
+        end = call.data.get("end_date", start + timedelta(days=90))
+        if end < start or (end - start).days > 366:
+            raise ServiceValidationError(
+                "The search end must be within 366 days after the start"
             )
-
-    @callback
-    async def async_venue_search_service(call: ServiceCall) -> None:
-        """Search for blood donation venues near a location."""
-        _LOGGER.debug("Venue search service called with: %s", call.data)
-        
-        coordinators = hass.data.get(DOMAIN, {})
-        if not coordinators:
-            _LOGGER.warning("No Blood Donor coordinators found")
-            return
-        
-        # Get parameters from the service call
-        search_criteria = call.data.get("search_criteria")  # Postcode or location name
-        procedure_code = call.data.get("procedure_code", "")  # Optional procedure code
-        max_distance = call.data.get("max_distance", 20.0)  # Default: 20 miles
-        
-        # Get the start date or default to today
-        start_date = call.data.get("start_date")
-        if start_date is None:
-            start_date = datetime.now().date()
-        
-        # Format date as string in the format the API expects
-        start_date_str = f"{start_date.isoformat()}T00:00:00"
-        
-        _LOGGER.debug("Searching for venues near %s for procedure code %s", 
-                     search_criteria, procedure_code)
-        
-        # Get the first coordinator (we just need its API for authentication)
-        coordinator = next(iter(coordinators.values()))
-        
-        try:
-            # Use the API client from the coordinator to make the request
-            if not coordinator.api._access_token:
-                await coordinator.api.login()
-                
-            if not coordinator.api._access_token:
-                _LOGGER.error("Failed to login to Blood Donor service")
-                return
-                
-            with async_timeout.timeout(30):
-                headers = {"Authorization": f"Bearer {coordinator.api._access_token}"}
-                session = coordinator.api._session
-                
-                # Build the URL with parameters
-                url = "https://my.blood.co.uk/api/venues"
-                params = {
-                    "searchCriteria": search_criteria,
-                    "startDate": start_date_str
-                }
-                
-                if procedure_code:
-                    params["procedureCode"] = procedure_code
-                
-                _LOGGER.debug("Making request to %s with params %s", url, params)
-                
-                response = await session.get(url, headers=headers, params=params)
-                
-                if response.status == 401:
-                    # Token expired, try to login again
-                    _LOGGER.debug("Token expired, logging in again")
-                    if await coordinator.api.login():
-                        return await async_venue_search_service(call)
-                    _LOGGER.error("Re-login failed")
-                    return
-                
-                if response.status != 200:
-                    _LOGGER.error("Failed to search venues: %s", await response.text())
-                    persistent_notification.async_create(
-                        hass,
-                        f"Failed to search venues: Status {response.status}",
-                        title="Blood Donor Venue Search Failed",
-                        notification_id="blood_donor_venue_search_failed"
-                    )
-                    return
-                
-                data = await response.json()
-                _LOGGER.debug("Venue search response: %s", data)
-                
-                venues = data.get("results", [])
-                
-                # Filter by maximum distance if specified
-                if max_distance:
-                    venues = [v for v in venues if v.get("venueDistance", 0) <= max_distance]
-                
-                # Create persistent notification with the results
-                if venues:
-                    message = "## Blood Donation Venues Found\n\n"
-                    
-                    for venue in venues:
-                        venue_info = venue.get("venue", {})
-                        venue_id = venue_info.get("venueId", "")
-                        venue_name = venue_info.get("venueName", "")
-                        distance = venue.get("venueDistance", 0)
-                        is_donor_centre = venue.get("isDonorCentre", False)
-                        is_community_centre = venue.get("isCommunityCentre", False)
-                        next_session_date = venue.get("dateOfNextSession", "").split("T")[0] if venue.get("dateOfNextSession") else "Unknown"
-                        
-                        # Format venue address
-                        address_info = venue_info.get("address", {})
-                        address_lines = address_info.get("lines", [])
-                        postcode = address_info.get("postcode", "")
-                        
-                        # Clean up address lines (remove extra spaces)
-                        clean_address_lines = [line.strip() for line in address_lines if line.strip()]
-                        address = ", ".join(clean_address_lines)
-                        
-                        # Venue type description
-                        venue_type = "Donor Centre" if is_donor_centre else "Community Venue" if is_community_centre else "Other Venue"
-                        
-                        message += f"### {venue_name}\n"
-                        message += f"**ID:** {venue_id}\n"
-                        message += f"**Type:** {venue_type}\n"
-                        message += f"**Distance:** {distance:.2f} miles\n"
-                        message += f"**Address:** {address}, {postcode}\n"
-                        message += f"**Next session:** {next_session_date}\n\n"
-                        
-                        # Add service call example for checking appointments at this venue
-                        message += f"To check available appointments at this venue:\n"
-                        message += f"```yaml\nservice: blood_donor.available_appointments\ndata:\n  venue_id: \"{venue_id}\"\n"
-                        if procedure_code:
-                            message += f"  procedure_code: \"{procedure_code}\"\n"
-                        message += "```\n\n"
-                    
-                else:
-                    message = f"No venues found within {max_distance} miles of {search_criteria}."
-                
-                persistent_notification.async_create(
-                    hass,
-                    message,
-                    title="Blood Donor Venue Search Results",
-                    notification_id=f"blood_donor_venues_{search_criteria}"
-                )
-                
-                _LOGGER.debug("Created notification with venue search results")
-                
-        except Exception as error:
-            _LOGGER.exception("Error searching for venues: %s", error)
-            persistent_notification.async_create(
+        venue_id = call.data["venue_id"]
+        procedure = call.data["procedure_code"]
+        sessions = available_sessions(
+            await async_api_call(
                 hass,
-                f"An error occurred while searching for venues: {str(error)}",
-                title="Blood Donor Venue Search Error",
-                notification_id="blood_donor_venue_search_error"
+                entry,
+                entry.runtime_data.api.get_sessions(
+                    venue_id, provider_date(start), provider_date(end), procedure
+                ),
             )
+        )
+        cache = entry.runtime_data.session_cache
+        for session in sessions:
+            cache[session["session_id"]] = {
+                "session_date": session["session_date"],
+                "venue_id": venue_id,
+                "procedure_code": procedure,
+            }
+        while len(cache) > 500:
+            cache.pop(next(iter(cache)))
+        lines = [
+            f"- {session['date']}: {session['total_available']} slots (session {display_text(session['session_id'])})"
+            for session in sessions[:25]
+        ]
+        message = (
+            "\n".join(lines)
+            or "No available appointments were found in the requested date range."
+        )
+        if sessions:
+            first = sessions[0]
+            message += "\n\n" + action_example(
+                SERVICE_SESSION_SLOTS,
+                {
+                    "config_entry_id": entry.entry_id,
+                    "session_id": first["session_id"],
+                    "session_date": first["session_date"],
+                    "venue_id": venue_id,
+                    "procedure_code": procedure,
+                },
+            )
+        if len(sessions) > 25:
+            message += "\n\nThe notification shows the first 25 sessions; the action response contains all results."
+        notify_result(
+            hass,
+            entry.entry_id,
+            SERVICE_AVAILABLE_APPOINTMENTS,
+            message,
+            "Blood Donor Available Appointments",
+        )
+        return {
+            "config_entry_id": entry.entry_id,
+            "venue_id": venue_id,
+            "sessions": sessions,
+        }
 
+    async def async_session_slots(call: ServiceCall) -> dict[str, Any]:
+        entry = await async_resolve_entry(hass, call)
+        session_id = call.data["session_id"]
+        session_date = call.data["session_date"]
+        cached = entry.runtime_data.session_cache.get(session_id, {})
+        if cached.get("session_date") != session_date:
+            cached = {}
+        venue_id = call.data.get("venue_id") or cached.get("venue_id")
+        slots = slot_summaries(
+            await async_api_call(
+                hass,
+                entry,
+                entry.runtime_data.api.get_slots(
+                    session_id, session_date, call.data["procedure_code"]
+                ),
+            )
+        )
+        message = (
+            "\n".join(
+                f"- {slot['time']} — {display_text(slot['procedure'])}"
+                for slot in slots[:30]
+            )
+            or "No available appointment slots were found."
+        )
+        if slots and venue_id:
+            first = slots[0]
+            message += "\n\n" + action_example(
+                SERVICE_BOOK_APPOINTMENT,
+                {
+                    "config_entry_id": entry.entry_id,
+                    "session_id": session_id,
+                    "session_date": session_date,
+                    "session_time": first["session_time"],
+                    "venue_id": venue_id,
+                    "procedure_code": first["procedure_code"]
+                    or call.data["procedure_code"],
+                },
+            )
+        elif slots:
+            message += (
+                "\n\nSupply venue_id to generate a booking action for this session."
+            )
+        if len(slots) > 30:
+            message += "\n\nThe notification shows the first 30 slots; the action response contains all results."
+        notify_result(
+            hass,
+            entry.entry_id,
+            SERVICE_SESSION_SLOTS,
+            message,
+            "Blood Donor Appointment Slots",
+        )
+        return {
+            "config_entry_id": entry.entry_id,
+            "session_id": session_id,
+            "session_date": session_date,
+            "venue_id": venue_id,
+            "slots": slots,
+        }
 
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_REFRESH,
-        async_refresh_service,
-        schema=SERVICE_SCHEMA_REFRESH,
+    async def async_book_appointment(call: ServiceCall) -> dict[str, Any]:
+        entry = await async_resolve_entry(hass, call)
+        parameters = {
+            key: call.data[key]
+            for key in (
+                "session_id",
+                "session_date",
+                "session_time",
+                "venue_id",
+                "procedure_code",
+            )
+        }
+        result = await async_api_call(
+            hass, entry, entry.runtime_data.api.book_appointment(**parameters)
+        )
+        appointment = {
+            **parameters,
+            "date": parameters["session_date"][:10],
+            "time": normalize_time(parameters["session_time"]),
+        }
+        response = booking_response(entry.entry_id, result, appointment)
+        if response["success"] and not await async_refresh_after_booking(entry):
+            response["message"] += " Account data could not yet be refreshed."
+        notify_result(
+            hass,
+            entry.entry_id,
+            SERVICE_BOOK_APPOINTMENT,
+            response["message"],
+            "Blood Donor Booking",
+        )
+        raise_for_unconsumed_booking_failure(call, response)
+        return response
+
+    async def async_venue_search(call: ServiceCall) -> dict[str, Any]:
+        entry = await async_resolve_entry(hass, call)
+        venues = venue_summaries(
+            await async_api_call(
+                hass,
+                entry,
+                entry.runtime_data.api.get_venues(
+                    call.data["search_criteria"],
+                    provider_date(
+                        call.data.get(
+                            "start_date",
+                            dt_util.utcnow().astimezone(PROVIDER_TIME_ZONE).date(),
+                        )
+                    ),
+                    call.data["procedure_code"],
+                ),
+            ),
+            call.data["max_distance"],
+        )
+        message = (
+            "\n".join(
+                f"- {display_text(venue['venue_name'])} ({display_text(venue['venue_id'])}): {venue['distance_miles']:.1f} miles"
+                for venue in venues[:25]
+            )
+            or "No venues with a known distance were found within the requested range."
+        )
+        if venues:
+            message += "\n\n" + action_example(
+                SERVICE_AVAILABLE_APPOINTMENTS,
+                {
+                    "config_entry_id": entry.entry_id,
+                    "venue_id": venues[0]["venue_id"],
+                    "procedure_code": call.data["procedure_code"],
+                },
+            )
+        if len(venues) > 25:
+            message += "\n\nThe notification shows the first 25 venues; the action response contains all results."
+        notify_result(
+            hass,
+            entry.entry_id,
+            SERVICE_VENUE_SEARCH,
+            message,
+            "Blood Donor Venue Search",
+        )
+        return {"config_entry_id": entry.entry_id, "venues": venues}
+
+    actions = (
+        (SERVICE_REFRESH, async_refresh, SERVICE_SCHEMA_REFRESH),
+        (
+            SERVICE_AVAILABLE_APPOINTMENTS,
+            async_available_appointments,
+            SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS,
+        ),
+        (SERVICE_SESSION_SLOTS, async_session_slots, SERVICE_SCHEMA_SESSION_SLOTS),
+        (
+            SERVICE_BOOK_APPOINTMENT,
+            async_book_appointment,
+            SERVICE_SCHEMA_BOOK_APPOINTMENT,
+        ),
+        (SERVICE_VENUE_SEARCH, async_venue_search, SERVICE_SCHEMA_VENUE_SEARCH),
     )
-    
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_AVAILABLE_APPOINTMENTS,
-        async_available_appointments_service,
-        schema=SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS,
-    )
-    
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_SESSION_SLOTS,
-        async_session_slots_service,
-        schema=SERVICE_SCHEMA_SESSION_SLOTS,
-    )
-    
-    hass.services.async_register(
-        DOMAIN, 
-        SERVICE_BOOK_APPOINTMENT,
-        async_book_appointment_service,
-        schema=SERVICE_SCHEMA_BOOK_APPOINTMENT,
-    )
-    
-    # Register the new venue search service
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_VENUE_SEARCH,
-        async_venue_search_service,
-        schema=SERVICE_SCHEMA_VENUE_SEARCH,
-    )
-    
+    for action, handler, schema in actions:
+        if not hass.services.has_service(DOMAIN, action):
+            hass.services.async_register(
+                DOMAIN,
+                action,
+                handler,
+                schema=schema,
+                supports_response=SupportsResponse.OPTIONAL,
+            )
     await setup_booking_helper_service(hass)
-    
-    _LOGGER.debug("Blood Donor services registered")

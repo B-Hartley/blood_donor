@@ -1,13 +1,17 @@
-# Blood Donor Integration for Home Assistant
+# Blood Donor for Home Assistant
 
-Monitor your blood donation appointments and donor details from the UK's Blood Donor service, and book new appointments directly from Home Assistant.
+An unofficial integration for the NHS Blood Donor website. View existing
+appointments, donation credits and awards, search for venues and slots, and
+explicitly book an appointment.
 
-## Features
+Configure it through Settings → Devices & services after installation. A working
+Blood Donor account, internet access and Home Assistant 2025.1.0 or later are
+required. Use the latest patched Home Assistant release.
 
-- View your next scheduled appointment with date, time, and location
-- See all upcoming appointments and donation history
-- Monitor your donation credit count and blood group
-- Track award milestones and achievements
-- Check for available appointment slots at donation centers
-- Book new appointments directly from Home Assistant
-- Advanced booking helper to find ideal appointment times
+Account actions require an administrator when called in a user's context. With
+multiple loaded accounts, choose an account explicitly. The booking helper previews
+by default and cannot determine medical eligibility. Unknown booking outcomes
+must be checked on the official website before another booking attempt.
+
+See the repository README for installation, all action fields, privacy, calendar
+behaviour, update compatibility and removal instructions.

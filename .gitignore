@@ -33,3 +33,11 @@ logs/
 # Virtual Env
 venv
 .venv
+
+# Test artifacts
+.coverage
+.coverage.*
+coverage.json
+htmlcov/
+.pytest_cache/
+.ruff_cache/

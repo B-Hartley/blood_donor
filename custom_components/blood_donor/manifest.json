@@ -1,12 +1,17 @@
 {
   "domain": "blood_donor",
   "name": "Blood Donor",
-  "codeowners": ["@B-Hartley"],
+  "codeowners": [
+    "@B-Hartley"
+  ],
   "config_flow": true,
-  "dependencies": ["calendar", "persistent_notification"],
+  "dependencies": [
+    "calendar",
+    "persistent_notification"
+  ],
   "documentation": "https://github.com/B-Hartley/blood_donor",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/B-Hartley/blood_donor/issues",
-  "requirements": ["pytz"],
-  "version": "1.4.2"
+  "requirements": [],
+  "version": "1.5.1"
 }
