@@ -167,8 +167,24 @@ class AccountNormalizationTests(unittest.TestCase):
         self.assertEqual(data["appointments"][0]["status"], "cancelled")
         self.assertFalse(data["appointments_available"])
         self.assertEqual(data["donationCredit"], 12)
-        self.assertEqual(data["bloodGroup"], "fixture")
+        self.assertNotIn("bloodGroup", data)
         self.assertIsInstance(data["appointments"][0]["_start"], datetime)
+
+    def test_private_response_fields_are_not_cached(self):
+        row = appointment(email="PRIVATE")
+        row["session"].update(
+            notes="PRIVATE", venue={"venueName": "OK", "contact": "PRIVATE"}
+        )
+        snapshot = normalize_account_data(
+            {
+                "accessToken": "PRIVATE",
+                "appointments": [row],
+                "eligibility": {"reason": "PRIVATE"},
+                "awards": {"name": "PRIVATE", "awards": [{"email": "PRIVATE"}]},
+            }
+        )
+        self.assertNotIn("PRIVATE", repr(snapshot))
+        self.assertTrue(snapshot["appointments_available"])
 
     def test_empty_appointments_differ_from_unavailable_history(self):
         self.assertTrue(

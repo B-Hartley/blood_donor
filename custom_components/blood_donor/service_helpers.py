@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import json
-import logging
 import math
 import re
 from collections.abc import Awaitable, Mapping
@@ -22,31 +21,32 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 
-from .api import (
-    AuthenticationError,
-    BloodDonorError,
-    BookingEligibilityError,
-    BookingStorageError,
-    CannotConnect,
-    InvalidResponse,
-    RateLimited,
-)
+from .api import AuthenticationError, BloodDonorError
 from .const import DOMAIN
+from .utils import provider_identifier
 
 if TYPE_CHECKING:
     from .api import BookingResult
     from .coordinator import BloodDonorConfigEntry
 
-_LOGGER = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
 def non_empty_string(value: Any) -> str:
     """Reject blank identifiers without echoing their contents in errors."""
     result = cv.string(value).strip()
-    if not result or len(result) > 255 or any(ord(char) < 32 for char in result):
+    if not provider_identifier(result):
         raise vol.Invalid("expected a nonempty string of at most 255 characters")
     return result
+
+
+def procedure_code(value: Any) -> str:
+    """Require a bounded procedure identifier or the explicit default."""
+    if value == "":
+        return ""
+    if not provider_identifier(value):
+        raise vol.Invalid("expected a valid procedure identifier")
+    return value
 
 
 def finite_number(value: Any, maximum: float) -> float:
@@ -91,11 +91,6 @@ def provider_date(value: Any) -> str:
         parsed = value
     elif isinstance(value, date):
         return value.isoformat() + "T00:00:00"
-    elif isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        try:
-            return date.fromisoformat(value).isoformat() + "T00:00:00"
-        except ValueError:
-            raise vol.Invalid("expected a valid session date") from None
     elif isinstance(value, str):
         try:
             parsed = datetime.fromisoformat(value)
@@ -125,11 +120,10 @@ def action_example(action: str, data: Mapping[str, Any]) -> str:
     return "\n".join([*lines, "```"])
 
 
-async def async_resolve_entry(
-    hass: HomeAssistant, call: ServiceCall
-) -> BloodDonorConfigEntry:
+async def async_resolve_entry(call: ServiceCall) -> BloodDonorConfigEntry:
     """Authorize account-wide access and require one explicitly resolved account."""
-    if call.context.user_id:
+    hass = call.hass
+    if call.context.user_id is not None:
         user = await hass.auth.async_get_user(call.context.user_id)
         if user is None or not user.is_admin:
             raise Unauthorized(context=call.context)
@@ -141,45 +135,23 @@ async def async_resolve_entry(
             raise ServiceValidationError(
                 "The selected Blood Donor account does not exist"
             )
-        if (
-            entry.state is not ConfigEntryState.LOADED
-            or getattr(entry, "runtime_data", None) is None
-        ):
+    else:
+        # An outage must never silently redirect an automation to another donor.
+        entries = hass.config_entries.async_entries(DOMAIN)
+        if not entries:
+            raise ServiceValidationError("No Blood Donor account is configured")
+        if len(entries) != 1:
             raise ServiceValidationError(
-                "The selected Blood Donor account is not loaded"
+                "Select config_entry_id when more than one Blood Donor account is configured"
             )
-        return entry
+        entry = entries[0]
 
-    entries = [
-        entry
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.state is ConfigEntryState.LOADED
-        and getattr(entry, "runtime_data", None) is not None
-    ]
-    if not entries:
-        raise ServiceValidationError("No Blood Donor account is loaded")
-    if len(entries) != 1:
-        raise ServiceValidationError(
-            "Select config_entry_id when more than one Blood Donor account is loaded"
-        )
-    return entries[0]
-
-
-def api_error_message(error: Exception) -> str:
-    """Map error types to fixed text, never to the upstream body or exception text."""
-    if isinstance(error, AuthenticationError):
-        return "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
-    if isinstance(error, BookingEligibilityError):
-        return error.message
-    if isinstance(error, BookingStorageError):
-        return "Blood Donor booking safety record unavailable. No new booking request was sent."
-    if isinstance(error, RateLimited):
-        return "The Blood Donor service is rate limiting requests. Wait before making another request."
-    if isinstance(error, CannotConnect):
-        return "The Blood Donor service could not be reached."
-    if isinstance(error, InvalidResponse):
-        return "The Blood Donor service returned an invalid response."
-    return "The Blood Donor request could not be completed."
+    if (
+        entry.state is not ConfigEntryState.LOADED
+        or getattr(entry, "runtime_data", None) is None
+    ):
+        raise ServiceValidationError("The selected Blood Donor account is not loaded")
+    return entry
 
 
 async def async_api_call(
@@ -188,14 +160,15 @@ async def async_api_call(
     """Translate the client boundary into safe, visible Home Assistant failures."""
     try:
         return await request
-    except AuthenticationError as error:
+    except AuthenticationError:
         entry.async_start_reauth(hass)
-        raise HomeAssistantError(api_error_message(error)) from None
+        raise HomeAssistantError(
+            "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
+        ) from None
     except BloodDonorError as error:
-        raise HomeAssistantError(api_error_message(error)) from None
+        # Only the fixed class message is safe, never the upstream exception text.
+        raise HomeAssistantError(type(error).message) from None
     except Exception:
-        # Do not log exception text or traceback: either can carry response data.
-        _LOGGER.error("Unexpected failure while processing a Blood Donor request")
         raise HomeAssistantError(
             "The Blood Donor request could not be completed"
         ) from None
@@ -213,13 +186,36 @@ async def async_refresh_checked(entry: BloodDonorConfigEntry) -> None:
         )
 
 
-async def async_refresh_after_booking(entry: BloodDonorConfigEntry) -> bool:
-    """Refresh entities without turning a confirmed booking into a false failure."""
-    try:
-        await async_refresh_checked(entry)
-    except HomeAssistantError:
-        return False
-    return True
+async def async_submit_booking(
+    hass: HomeAssistant,
+    entry: BloodDonorConfigEntry,
+    appointment: dict[str, Any],
+    *,
+    spacing: int | None = None,
+) -> dict[str, Any]:
+    """Submit only booking fields and keep a confirmed result if refresh fails."""
+    parameters = {
+        key: appointment[key]
+        for key in (
+            "session_id",
+            "session_date",
+            "session_time",
+            "venue_id",
+            "procedure_code",
+        )
+    }
+    if spacing is not None:
+        parameters["min_days_from_last_appointment"] = spacing
+    result = await async_api_call(
+        hass, entry, entry.runtime_data.api.book_appointment(**parameters)
+    )
+    response = booking_response(entry.entry_id, result, appointment)
+    if response["success"]:
+        try:
+            await async_refresh_checked(entry)
+        except HomeAssistantError:
+            response["message"] += " Account data could not yet be refreshed."
+    return response
 
 
 def notify_result(

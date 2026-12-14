@@ -38,10 +38,11 @@ jobs:
         run: ruff check custom_components tests scripts
       - name: Test real Home Assistant flows and runtime boundaries
         run: python -m coverage run -m pytest -q
-      - name: Report coverage and require complete config flow coverage
+      - name: Require over 95% per module and 100% for the config flow
         run: |
           python -m coverage report
-          python -m coverage report --include='*/config_flow.py' --fail-under=100
+          python -m coverage json
+          python scripts/check_coverage.py
       - name: Static security analysis
         run: python -m bandit -q -r custom_components/blood_donor
       - name: Fresh dependency advisory audit

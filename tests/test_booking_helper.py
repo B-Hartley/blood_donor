@@ -18,6 +18,7 @@ from custom_components.blood_donor import booking_helper as helper
 from custom_components.blood_donor import service_helpers
 from custom_components.blood_donor.api import BloodDonorApi, BookingResult
 from custom_components.blood_donor.services import async_setup_services
+from tests.http_fixtures import Response
 
 NOW = datetime(2026, 12, 14, 9, tzinfo=UTC)
 COMPLETED = {
@@ -131,6 +132,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_consent_and_parameters_fail_before_any_network(self):
         cases = [
+            {"target_day_of_week": "not-a-weekday"},
             {"auto_book": "flase"},
             {"auto_book": 2},
             {"auto_book": float("nan")},
@@ -190,6 +192,19 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response["appointment"]["date"], "2026-12-23")
         self.assertEqual(response["provider_earliest_date"], "2026-12-17")
+
+    async def test_unrepresentable_weekday_does_not_start_a_search(self):
+        self.coordinator.data["eligibility"]["nextPossibleAppointmentDate"] = (
+            "9999-12-31"
+        )
+        with self.assertRaisesRegex(ServiceValidationError, "out of range"):
+            await self.hass.services.async_call(
+                "blood_donor",
+                "booking_helper",
+                {"venue_id": "venue", "target_day_of_week": "monday"},
+                blocking=True,
+            )
+        self.api.get_sessions.assert_not_awaited()
 
     async def test_explicit_date_before_eligibility_is_rejected_without_search(self):
         self.coordinator.data["eligibility"]["nextPossibleAppointmentDate"] = (
@@ -257,6 +272,22 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(response["appointment"])
         self.api.book_appointment.assert_not_awaited()
 
+    async def test_missing_account_or_wrong_day_cannot_trigger_booking(self):
+        self.api.get_sessions.side_effect = None
+        self.api.get_sessions.return_value = [
+            {
+                "sessionId": "S",
+                "sessionDate": "2026-12-17",
+                "periods": [{"availableSlots": 1}],
+            }
+        ]
+        self.assertEqual((await self.call(auto_book=True))["status"], "no_match")
+        self.api.get_slots.assert_not_awaited()
+        self.coordinator.data = None
+        with self.assertRaisesRegex(HomeAssistantError, "account data is unavailable"):
+            await self.call(auto_book=True)
+        self.api.book_appointment.assert_not_awaited()
+
     async def test_search_delay_cannot_select_a_slot_that_has_passed(self):
         self.coordinator.data["eligibility"]["nextPossibleAppointmentDate"] = (
             "2026-12-14"
@@ -274,14 +305,6 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.api.book_appointment.assert_not_awaited()
 
     async def test_eligibility_change_after_search_stops_real_client_before_post(self):
-        class Response:
-            def __init__(self, payload):
-                self.status = 200
-                self.json = AsyncMock(return_value=deepcopy(payload))
-
-            def release(self):
-                pass
-
         session = SimpleNamespace(
             request=AsyncMock(
                 side_effect=[
@@ -311,7 +334,9 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
                             "donorID": "test-donor",
                             "procedureType": "PLT",
                             "appointments": [COMPLETED],
-                            "eligibility": {"nextPossibleAppointmentDate": "2026-12-17"},
+                            "eligibility": {
+                                "nextPossibleAppointmentDate": "2026-12-17"
+                            },
                         }
                     ),
                 ]
@@ -331,14 +356,6 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_concurrent_direct_and_helper_actions_send_one_real_client_post(self):
-        class Response:
-            def __init__(self, payload):
-                self.status = 200
-                self.json = AsyncMock(return_value=deepcopy(payload))
-
-            def release(self):
-                pass
-
         appointment = {
             "status": "B",
             "time": "T1255",
@@ -424,6 +441,7 @@ class PlanningLogicTests(unittest.TestCase):
         histories = [
             {},
             {"appointments": None},
+            {"appointments": [None]},
             {"appointments": []},
             {"appointments": [{"session": {"sessionDate": "bad"}}]},
             {"appointments": [{**COMPLETED, "status": "B"}]},
@@ -449,6 +467,9 @@ class PlanningLogicTests(unittest.TestCase):
     ):
         session = {"session_id": "session", "session_date": "2026-12-16T00:00:00"}
         slots = [
+            None,
+            {"time": "12:55:01"},
+            {"time": "T1255", "procedureCode": "PLT\n"},
             {"time": "T1305", "procedureCode": "PLT"},
             {"time": "T1255", "procedureCode": "WB"},
             {"time": None},

@@ -1,10 +1,10 @@
 """Exercise the real API client with synthetic HTTP responses only."""
 
 import asyncio
+import json
 import logging
 import traceback
 import unittest
-from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,7 +24,11 @@ from custom_components.blood_donor.api import (
     InvalidResponse,
     RateLimited,
 )
-from custom_components.blood_donor.booking_journal import BookingJournal
+from custom_components.blood_donor.booking_journal import (
+    BookingJournal,
+    JournalUnavailable,
+)
+from tests.http_fixtures import Response
 
 LOGIN = {
     "accessToken": "test-access-token",
@@ -48,18 +52,6 @@ APPOINTMENT = {
         "venue": {"venueId": "VENUE1"},
     },
 }
-
-
-class Response:
-    """The subset of an aiohttp response used by the client."""
-
-    def __init__(self, data=None, *, status=200, error=None):
-        self.status = status
-        self.json = AsyncMock(return_value=deepcopy(data), side_effect=error)
-        self.released = False
-
-    def release(self):
-        self.released = True
 
 
 def client(*responses):
@@ -144,11 +136,11 @@ class ApiReadTests(unittest.IsolatedAsyncioTestCase):
                 api, _ = client(response)
                 with self.assertRaises(expected):
                     await api.login()
-                response.json.assert_not_awaited()
+                response.read.assert_not_awaited()
                 self.assertTrue(response.released)
 
     async def test_json_and_transport_failures_are_distinct(self):
-        invalid_json = Response(error=ValueError("private upstream data"))
+        invalid_json = Response(b"private upstream data")
         api, _ = client(invalid_json)
         with self.assertRaises(InvalidResponse):
             await api.login()
@@ -157,14 +149,26 @@ class ApiReadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(CannotConnect):
             await api.login()
 
+    async def test_body_size_and_media_type_checked_before_use(self):
+        too_large = Response({**LOGIN, "extra": "x" * 65536})
+        wrong_type = Response(LOGIN)
+        wrong_type.content_type = "text/html"
+        with patch.object(api_module, "_MAX_RESPONSE_BYTES", 65536):
+            for response in (too_large, wrong_type):
+                api, _ = client(response)
+                with self.assertRaises(InvalidResponse):
+                    await api.login()
+                self.assertTrue(response.released)
+                self.assertEqual(api.donor_id, "")
+        wrong_type.read.assert_not_awaited()
+
     async def test_timeout_cancels_body_read_and_releases_response(self):
         response = Response()
-        response.json.side_effect = lambda: None
 
         async def stalled_body():
             await asyncio.Event().wait()
 
-        response.json.side_effect = stalled_body
+        response.read.side_effect = stalled_body
         api, _ = client(response)
         with patch.object(api_module, "_LOGIN_TIMEOUT", 0.01):
             with self.assertRaises(CannotConnect):
@@ -251,7 +255,7 @@ class ApiReadTests(unittest.IsolatedAsyncioTestCase):
             Response(status=503),
             Response(status=429),
             Response([]),
-            Response(error=ValueError()),
+            Response(b"invalid json"),
         ]:
             with self.subTest(response=response):
                 api, _ = client(Response(LOGIN), Response(ACCOUNT), response)
@@ -326,7 +330,7 @@ class ApiReadTests(unittest.IsolatedAsyncioTestCase):
         api, _ = client(
             Response(payload),
             Response({"donorID": sentinel + "-donor", "private": sentinel}),
-            Response(error=ValueError(sentinel)),
+            Response(sentinel.encode()),
             Response(status=500, data={"private": sentinel}),
             aiohttp.ClientConnectionError(sentinel),
         )
@@ -490,9 +494,9 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
 
         async def slow_account():
             self.clock.return_value = datetime(2026, 12, 16, 13, tzinfo=UTC)
-            return ACCOUNT
+            return json.dumps(ACCOUNT).encode()
 
-        response.json.side_effect = slow_account
+        response.read.side_effect = slow_account
         api, session = client(Response(LOGIN), response)
         result = await api.book_appointment(**BOOKING)
         self.assertEqual(result.status, "rejected")
@@ -529,7 +533,7 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
         for response in [
             Response({}),
             Response([]),
-            Response(error=ValueError("private")),
+            Response(b"private"),
             Response(status=500),
             Response({"status": "unrecognized"}),
         ]:
@@ -635,7 +639,9 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
                     Response(
                         {
                             **ACCOUNT,
-                            "eligibility": {"nextPossibleAppointmentDate": "2026-12-15"},
+                            "eligibility": {
+                                "nextPossibleAppointmentDate": "2026-12-15"
+                            },
                             "appointments": history,
                         }
                     ),
@@ -747,6 +753,79 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(booking_calls(session_one)), 1)
         self.assertEqual(len(booking_calls(session_two)), 1)
 
+    async def test_conflicting_readback_never_confirms_or_replays(self):
+        for fields in (
+            {"donorID": "another-donor"},
+            {"session": {**APPOINTMENT["session"], "sessionID": "conflicting"}},
+            {"procedureCode": None},
+            {"procedureCode": []},
+        ):
+            with self.subTest(fields=fields):
+                account = account_with({**APPOINTMENT, **fields})
+                api, session = client(Response(LOGIN), account)
+                self.assertEqual(
+                    (await api.book_appointment(**BOOKING)).status, "unknown"
+                )
+                self.assertFalse(booking_calls(session))
+                api, session = client(
+                    Response(LOGIN), account_with(), TimeoutError(), account
+                )
+                self.assertEqual(
+                    (await api.book_appointment(**BOOKING)).status, "unknown"
+                )
+                self.assertEqual(len(booking_calls(session)), 1)
+
+    async def test_result_cache_omits_raw_personal_fields(self):
+        private = "PRIVATE_ACCOUNT_DETAILS"
+        payload = {
+            **APPOINTMENT,
+            "donorID": "donor-1",
+            "email": private,
+            "session": {
+                **APPOINTMENT["session"],
+                "venue": {"venueId": "VENUE1", "address": private},
+            },
+        }
+        api, _ = client(Response(LOGIN), account_with(), Response(payload))
+        result = await api.book_appointment(**BOOKING)
+        self.assertEqual(result.appointment, APPOINTMENT)
+        self.assertNotIn(private, repr(api._booking_attempts))
+
+    async def test_bad_booking_fields_and_malformed_readback(self):
+        for fields in (
+            {"session_id": ".."},
+            {"session_date": "invalid"},
+            {"session_time": 1255},
+            {"session_time": "25:00"},
+        ):
+            with self.subTest(fields=fields):
+                api, session = client(Response(LOGIN))
+                with self.assertRaises(InvalidResponse):
+                    await api.book_appointment(**{**BOOKING, **fields})
+                self.assertFalse(booking_calls(session))
+        api, session = client(
+            Response(LOGIN),
+            account_with(),
+            TimeoutError(),
+            account_with({}, {**APPOINTMENT, "time": "invalid"}),
+        )
+        self.assertEqual((await api.book_appointment(**BOOKING)).status, "unknown")
+        self.assertEqual(len(booking_calls(session)), 1)
+
+    async def test_full_cache_retains_unresolved_bookings(self):
+        api, session = client(
+            Response(LOGIN),
+            account_with(),
+            TimeoutError(),
+            account_with(),
+            account_with(),
+        )
+        with patch.object(api_module, "_MAX_BOOKING_ATTEMPTS", 1):
+            self.assertEqual((await api.book_appointment(**BOOKING)).status, "unknown")
+            with self.assertRaises(BloodDonorError):
+                await api.book_appointment(**{**BOOKING, "session_time": "14:00"})
+        self.assertEqual(len(booking_calls(session)), 1)
+
 
 class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -754,8 +833,8 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.path = str(Path(directory.name) / "guard.json")
         self.hass = SimpleNamespace(
-            async_add_executor_job=lambda func, *args: asyncio.get_running_loop().run_in_executor(
-                None, func, *args
+            async_add_executor_job=lambda func, *args: (
+                asyncio.get_running_loop().run_in_executor(None, func, *args)
             )
         )
         self.clock = patch.object(
@@ -766,7 +845,9 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
     def make_client(self, *responses):
         session = SimpleNamespace(request=AsyncMock(side_effect=list(responses)))
         journal = BookingJournal(self.hass, self.path)
-        return BloodDonorApi(session, "test-user", "test-password", journal=journal), session
+        return BloodDonorApi(
+            session, "test-user", "test-password", journal=journal
+        ), session
 
     async def test_unknown_reply_survives_client_reload(self):
         api, session = self.make_client(
@@ -781,18 +862,24 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
             Response(LOGIN), account_with(), account_with(APPOINTMENT)
         )
         self.assertEqual((await restored.book_appointment(**BOOKING)).status, "unknown")
-        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "confirmed")
+        self.assertEqual(
+            (await restored.book_appointment(**BOOKING)).status, "confirmed"
+        )
         self.assertEqual(booking_calls(session), [])
 
     async def test_confirmed_booking_propagation_delay_after_reload(self):
-        api, _ = self.make_client(Response(LOGIN), account_with(), Response(APPOINTMENT))
+        api, _ = self.make_client(
+            Response(LOGIN), account_with(), Response(APPOINTMENT)
+        )
         self.assertEqual((await api.book_appointment(**BOOKING)).status, "confirmed")
         restored, session = self.make_client(Response(LOGIN), account_with())
         self.assertEqual((await restored.book_appointment(**BOOKING)).status, "unknown")
         self.assertEqual(booking_calls(session), [])
 
     async def test_changed_procedure_does_not_bypass_marker(self):
-        api, _ = self.make_client(Response(LOGIN), account_with(), TimeoutError(), account_with())
+        api, _ = self.make_client(
+            Response(LOGIN), account_with(), TimeoutError(), account_with()
+        )
         self.assertEqual((await api.book_appointment(**BOOKING)).status, "unknown")
         restored, session = self.make_client(Response(LOGIN), account_with())
         self.assertEqual(
@@ -807,7 +894,9 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
         restored, session = self.make_client(
             Response(LOGIN), account_with(), Response(APPOINTMENT)
         )
-        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "confirmed")
+        self.assertEqual(
+            (await restored.book_appointment(**BOOKING)).status, "confirmed"
+        )
         self.assertEqual(len(booking_calls(session)), 1)
 
     async def test_disk_failure_prevents_post(self):
@@ -834,6 +923,20 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
             await api.book_appointment(**BOOKING)
         session.request.assert_not_awaited()
 
+    async def test_auth_loss_during_disk_write_never_sends_unauthenticated_post(self):
+        api, session = self.make_client(Response(LOGIN), account_with())
+        original = api._journal.async_update
+
+        async def expire_login(*args, **kwargs):
+            await original(*args, **kwargs)
+            api._access_token = None
+
+        with patch.object(api._journal, "async_update", side_effect=expire_login):
+            with self.assertRaises(AuthenticationError):
+                await api.book_appointment(**BOOKING)
+        self.assertFalse(booking_calls(session))
+        self.assertEqual(json.loads(Path(self.path).read_text()), {})
+
     async def test_slot_expiry_during_atomic_write_prevents_post(self):
         api, session = self.make_client(Response(LOGIN), account_with())
         original = api._journal.async_update
@@ -846,3 +949,65 @@ class DurableBookingTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(api._journal, "async_update", side_effect=delayed_update):
             self.assertEqual((await api.book_appointment(**BOOKING)).status, "rejected")
         self.assertEqual(booking_calls(session), [])
+
+    async def test_invalid_or_full_guards_block_new_bookings(self):
+        valid = "a" * 64
+        for records in [
+            [],
+            {"malformed": "2026-12-16"},
+            {valid: "2026-02-30"},
+            {valid: []},
+            {f"{index:064x}": "2026-12-16" for index in range(64)},
+        ]:
+            with self.subTest(size=len(records)):
+                Path(self.path).write_text(json.dumps(records))
+                api, session = self.make_client(Response(LOGIN), account_with())
+                with self.assertRaises(BookingStorageError):
+                    await api.book_appointment(**BOOKING)
+                self.assertFalse(booking_calls(session))
+                self.assertEqual(json.loads(Path(self.path).read_text()), records)
+
+    async def test_cancelled_write_holds_booking_lock_until_disk_is_done(self):
+        started = asyncio.Event()
+        finish = asyncio.get_running_loop().create_future()
+
+        def write_job(func, *args):
+            if func.__name__ == "_update":
+                started.set()
+                return finish
+            return asyncio.get_running_loop().run_in_executor(None, func, *args)
+
+        self.hass.async_add_executor_job = write_job
+        api, session = self.make_client(Response(LOGIN), account_with())
+        booking = asyncio.create_task(api.book_appointment(**BOOKING))
+        await asyncio.wait_for(started.wait(), 2)
+        booking.cancel()
+        await asyncio.sleep(0)
+        self.assertTrue(api._booking_lock.locked())
+        finish.set_result(None)
+        with self.assertRaises(asyncio.CancelledError):
+            await booking
+        self.assertFalse(api._booking_lock.locked())
+        self.assertFalse(booking_calls(session))
+
+    async def test_rejection_cleanup_failure_keeps_durable_guard(self):
+        api, session = self.make_client(
+            Response(LOGIN), account_with(), Response(status=409)
+        )
+        update = api._journal.async_update
+
+        async def fail_clear(*args, **kwargs):
+            if not kwargs["present"]:
+                raise JournalUnavailable("PRIVATE_PATH")
+            await update(*args, **kwargs)
+
+        with (
+            patch.object(api._journal, "async_update", side_effect=fail_clear),
+            self.assertLogs(api_module.__name__, "WARNING") as logs,
+        ):
+            self.assertEqual((await api.book_appointment(**BOOKING)).status, "rejected")
+        self.assertNotIn("PRIVATE_PATH", "".join(logs.output))
+        self.assertEqual(len(booking_calls(session)), 1)
+        restored, session = self.make_client(Response(LOGIN), account_with())
+        self.assertEqual((await restored.book_appointment(**BOOKING)).status, "unknown")
+        self.assertFalse(booking_calls(session))

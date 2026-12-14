@@ -30,6 +30,17 @@ Credentials and the donor identity are checked before the account is added. If
 credentials later stop working, use the reauthentication prompt in Devices &
 services. Reauthentication retains the account and its existing entities.
 
+### Account settings
+
+| Required field | What to enter |
+| --- | --- |
+| Email address | The email address you use to sign in at my.blood.co.uk. |
+| Password | Your current Blood Donor password. The form masks this field. |
+
+There are no integration options to configure after setup. Use the reauthentication
+prompt to update credentials for the same donor. Search preferences and automatic
+booking consent apply to each action call. They are never saved as account options.
+
 ### Manual installation
 
 Copy the repository's `custom_components/blood_donor` directory into
@@ -37,9 +48,22 @@ Copy the repository's `custom_components/blood_donor` directory into
 3–4 above. Configuration is through the UI; YAML account configuration is not
 supported.
 
+### Updating to 1.6.0
+
+- **Multiple accounts** — select an account in each action or set `config_entry_id`
+  in YAML. This now applies even when only one of your accounts is loaded. An
+  outage on one account can no longer redirect an action to another donor.
+- **Account labels** — new accounts and entries still named after their login
+  email use local labels such as `Blood Donor 1`. Custom names and registered
+  entity IDs are preserved. If you use several accounts, check the labels in
+  Devices & services and give each a recognizable, private name.
+- **Device details** — the device model and serial number no longer show blood
+  group, date of registration, procedure or donor number. Update any templates
+  that read these display fields. The internal donor-based registry IDs stay the same.
+
 ### Updating from 1.4.x
 
-The 1.5.3 changes retain the donor-based entity unique IDs and existing registered
+Updates retain the donor-based entity unique IDs and existing registered
 entity IDs. Legacy entries acquire their verified account identity on their first
 successful refresh. A duplicate entry for the same donor is rejected rather than
 silently sharing entities. If duplicates already exist, retain the entry used by
@@ -49,7 +73,7 @@ Action names remain the same. Review these deliberate safety changes:
 
 - Actions called by a signed-in user require a Home Assistant administrator.
   System automations remain supported.
-- With multiple loaded accounts, supply `config_entry_id` explicitly.
+- With multiple configured accounts, supply `config_entry_id` explicitly.
 - Unknown action fields and invalid dates, times or numbers are rejected.
 - Automatic booking requires explicit consent and sufficient provider data.
 - A failed action raises an error. Booking responses distinguish rejection from
@@ -91,8 +115,9 @@ Calendar durations are display estimates retained from earlier versions: 45 minu
 for whole blood, 90 for platelets, and 60 for plasma. They are not a provider promise
 about how long your visit will take.
 
-A failed account update makes its entities unavailable. If only awards fail, the
-healthy account and appointment sensors continue working. Missing or malformed
+A failed account update makes its entities unavailable and the calendar stops
+returning stale events. The coordinator logs each outage and recovery once. If
+only awards fail, the healthy account and appointment sensors continue working. Missing or malformed
 values remain unknown; they are not converted to zero awards or a completed
 milestone. Healthy appointment records remain usable when a neighbouring record
 is malformed; a count is unknown if the full list cannot be established.
@@ -101,8 +126,10 @@ is malformed; a count is unknown if the full list cannot be established.
 
 All six actions accept optional `config_entry_id`, the Home Assistant configuration
 entry for the account, not a donor number. The action UI provides an account
-selector. You can omit it when exactly one account is loaded. A missing, unloaded,
-wrong-domain or ambiguous target is rejected before any API request.
+selector. You can omit it when a single account is configured and loaded. An
+unknown, unloaded, wrong-domain or ambiguous target is rejected before any API
+request. The selected account's entry ID stays the same across reauthentication
+and renaming.
 
 All actions support optional response data using `response_variable` in a script
 or automation. Search results and booking outcomes also create an account-scoped
@@ -167,8 +194,8 @@ or a calculated medical donation interval. No appointment is invented as a fallb
 when history is missing. Future and cancelled appointments are not treated as
 completed donations. Automatic booking is blocked if the information needed to
 apply the requested spacing or the provider's eligibility date is unavailable.
-These same constraints are checked again against the final account read under the
-booking lock, so a change during the search stops the submission. A preview can explain those limitations without booking. Set the preference to
+The integration checks these constraints again immediately before submitting a
+booking. A preview explains any missing information. Set the preference to
 zero only if you intentionally do not want it applied; provider eligibility is
 still required for automatic booking. The official service remains responsible
 for accepting an appointment and determining donation eligibility.
@@ -177,7 +204,9 @@ for accepting an appointment and determining donation eligibility.
 
 Both booking routes use one serialized client operation for the selected donor.
 A booking POST is never automatically replayed after a timeout or other ambiguous
-response. The client reads the account to look for the requested appointment.
+response. The client reads the account to look for the requested appointment. If a record
+for the same time and venue has conflicting donor, session or procedure details,
+the integration reports `unknown` and makes no further submission for that call.
 
 | `status` | Meaning and next step |
 | --- | --- |
@@ -203,9 +232,9 @@ If the provider cannot confirm a restored record (including a cancellation after
 a restart), use the official website to verify or manage the appointment. Past
 records are pruned on subsequent writes. Explicit removal of the config entry
 deletes its guard. Restoring an older backup, removing or editing the storage file,
-or changing the account entry can lose the protection. It is not provider-side
-idempotency or an absolute guarantee against duplicates. Booking, cancellation and final account verification remain
-available on the official website; this integration provides no cancellation action.
+or changing the account entry can lose the protection. The local guard cannot
+guarantee duplicate prevention at the provider. Use the official website to
+confirm bookings or cancel appointments.
 
 ## Calendar and automation
 
@@ -227,10 +256,11 @@ Calendar synchronization provided by this integration.
 
 Credentials are stored in Home Assistant's configuration entry storage. Donor
 information may appear in entity state, history, action responses, persistent
-notifications and backups. Do not share unredacted copies publicly. Messages generated by this integration use fixed operational text without
-credentials, tokens, donor identifiers or raw account responses. Home Assistant
-core may include an entry title in its own logs; the default title is the account
-email address, so redact it when sharing logs. See [SECURITY.md](SECURITY.md) for permissions and reporting guidance.
+notifications and backups. Logs generated by this integration omit credentials,
+tokens, donor identifiers and account responses. Home Assistant can include
+entry titles in its own logs. Redact custom labels and older email-based titles
+before sharing logs. See [SECURITY.md](SECURITY.md) for permissions and reporting
+guidance.
 
 For connection problems, check the official website, internet access and Home
 Assistant logs. A credential rejection prompts reauthentication; a temporary
@@ -248,10 +278,11 @@ backups and persistent notifications follow Home Assistant's own retention rules
 
 ## Quality and development
 
-The project targets the applicable **Home Assistant Bronze quality requirements**.
-This is a custom integration; it does not claim an official core Bronze certification.
-The [quality checklist](docs/quality-scale.md) maps each rule to implementation and
-verification. Audit work is tracked in [issue #22](https://github.com/B-Hartley/blood_donor/issues/22).
+This custom integration targets the applicable [Home Assistant Silver
+requirements](https://contributors.home-assistant.io/core/quality-scale/rules/).
+The [quality checklist](docs/quality-scale.md) records evidence and differences
+from core, including branding and the response format for booking outcomes.
+Home Assistant classifies the integration as custom.
 
 Install `requirements_test.txt` in a Python 3.14 virtual environment and run:
 
@@ -260,7 +291,8 @@ python -m py_compile custom_components/blood_donor/*.py
 ruff check custom_components tests scripts
 python -m coverage run -m pytest -q
 python -m coverage report
-python -m coverage report --include='*/config_flow.py' --fail-under=100
+python -m coverage json
+python scripts/check_coverage.py
 python -m bandit -q -r custom_components/blood_donor
 python scripts/audit_dependencies.py
 ```

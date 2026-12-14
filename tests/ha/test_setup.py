@@ -1,14 +1,22 @@
 """Integration boundaries: real Home Assistant entries, states, and shutdown."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.blood_donor.api import AuthenticationError, CannotConnect
+from custom_components.blood_donor.api import (
+    AuthenticationError,
+    CannotConnect,
+    InvalidResponse,
+)
 from custom_components.blood_donor.const import (
     APPOINTMENT_SCAN_INTERVAL,
     DOMAIN,
@@ -197,3 +205,136 @@ async def test_old_appointments_do_not_cause_hourly_polling(hass, freezer, statu
     assert coordinator.update_interval == STANDARD_SCAN_INTERVAL
     assert coordinator._cancel_boundary is None
     await coordinator.async_shutdown()
+
+
+@pytest.mark.parametrize(
+    ("previous", "expected"),
+    [(CREDENTIALS["username"], "Blood Donor 1"), ("Personal label", "Personal label")],
+)
+async def test_upgrade_keeps_custom_titles_and_minimizes_device_data(
+    hass, setup_api, previous, expected
+):
+    setup_api.get_data.return_value = {
+        **ACCOUNT,
+        "bloodGroup": "PRIVATE",
+        "awards": {"registrationDate": "2002-03-04"},
+    }
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS, title=previous)
+    entry.add_to_hass(hass)
+    previous_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "donor-test")},
+        model="PRIVATE",
+        serial_number="donor-test",
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.title == expected
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "donor-test"), entry.entry_id
+    )
+    assert device.id == previous_device.id
+    assert device.model == "Donor account"
+    assert device.serial_number is None
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.title == expected
+
+
+async def test_account_and_partial_outages_log_only_transitions(
+    hass, setup_api, caplog
+):
+    """Check actual registry states through repeated failures and recovery."""
+
+    caplog.set_level("INFO", logger="custom_components.blood_donor.coordinator")
+    healthy = {**ACCOUNT, "awards": {"totalAwards": 2}}
+    setup_api.get_data.return_value = healthy
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+
+    def unavailable():
+        return {
+            entity.unique_id
+            for entity in entities
+            if hass.states.get(entity.entity_id).state == STATE_UNAVAILABLE
+        }
+
+    assert len(entities) == 7
+    assert unavailable() == set()
+    coordinator = entry.runtime_data
+    for result in [
+        CannotConnect(),
+        CannotConnect(),
+        ACCOUNT,
+        ACCOUNT,
+        healthy,
+        healthy,
+    ]:
+        setup_api.get_data.side_effect = [result]
+        await coordinator.async_refresh()
+        if isinstance(result, CannotConnect):
+            assert len(unavailable()) == 7
+        elif result is ACCOUNT:
+            assert unavailable() == {
+                "donor-test_total_awards",
+                "donor-test_award_state",
+                "donor-test_next_milestone",
+            }
+        else:
+            assert unavailable() == set()
+    assert caplog.text.count("blood_donor is unavailable") == 1
+    assert caplog.text.count("Fetching blood_donor data recovered") == 1
+    assert caplog.text.count("Blood Donor awards are unavailable") == 1
+    assert caplog.text.count("Blood Donor awards recovered") == 1
+
+
+async def test_refresh_action_does_not_expose_upstream_exceptions(
+    hass, setup_api, caplog
+):
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    caplog.set_level("DEBUG", logger="custom_components.blood_donor.coordinator")
+    for error in (RuntimeError("PRIVATE_REQUEST_URL"), InvalidResponse()):
+        setup_api.get_data.side_effect = error
+        with pytest.raises(HomeAssistantError, match="unavailable after refresh"):
+            await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+        assert not entry.runtime_data.last_update_success
+        assert "PRIVATE_REQUEST_URL" not in caplog.text
+
+
+async def test_remove_entry_clears_only_its_own_booking_guard(hass, setup_api):
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    path = Path(
+        hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}.booking_guard")
+    )
+    await hass.async_add_executor_job(path.parent.mkdir, 0o700, True, True)
+    other = path.with_name("blood_donor.other.booking_guard")
+    for guard in (path, other):
+        await hass.async_add_executor_job(guard.write_text, "{}")
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not path.exists()
+    assert other.exists()
+
+
+async def test_expired_login_starts_one_reauth_for_loaded_entry(hass, setup_api):
+    """Runtime authentication failures must open a repair for this account."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS, unique_id="donor-test")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    setup_api.get_data.side_effect = AuthenticationError()
+    for _ in range(2):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    assert not entry.runtime_data.last_update_success
+    (flow,) = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert flow["context"]["source"] == "reauth"
+    assert flow["context"]["entry_id"] == entry.entry_id
+    assert flow["step_id"] == "reauth_confirm"
+    hass.config_entries.flow.async_abort(flow["flow_id"])

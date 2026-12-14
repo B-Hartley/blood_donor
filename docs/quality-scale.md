@@ -1,8 +1,36 @@
-# Bronze alignment checklist
+# Blood Donor quality review
 
-This checklist follows the [Home Assistant quality scale](https://contributors.home-assistant.io/core/quality-scale/rules/)
-reviewed on 14 December 2026. It describes this custom integration's implementation,
-not a core-team certification or a change to Home Assistant's `custom` classification.
+Version 1.6.0 targets the [Home Assistant Bronze and Silver rules](https://contributors.home-assistant.io/core/quality-scale/rules/).
+This is a self-assessment of a custom integration. The core team assigns official
+quality levels to core integrations. The branding requirement and the booking
+response contract below need particular attention when comparing this project with core.
+
+## Silver
+
+| Rule | Implementation and verification |
+| --- | --- |
+| `action-exceptions` | Invalid targets and date ranges raise `ServiceValidationError`. Transport, authentication, refresh and storage errors raise `HomeAssistantError`. Booking status compatibility is described below. |
+| `config-entry-unloading` | Platform unload must succeed before the client stops bookings. The coordinator cancels timers and clears its cache. [Lifecycle](../tests/test_lifecycle.py) and [HA tests](../tests/ha/test_setup.py) cover unload, reload, partial setup and guard removal. |
+| `docs-configuration-parameters` | No options flow. [Account settings](../README.md#account-settings) explains how to update credentials and where action preferences apply. |
+| `docs-installation-parameters` | The [setup table](../README.md#account-settings) explains both required fields. |
+| `entity-unavailable` | A failed update makes all seven entities unavailable. Calendar queries omit stale data. An awards outage affects only the three award sensors. HA tests check registry states through loss and recovery. |
+| `integration-owner` | [Manifest](../custom_components/blood_donor/manifest.json) lists @B-Hartley. |
+| `log-when-unavailable` | Home Assistant logs transitions for account refreshes. The [coordinator](../custom_components/blood_donor/coordinator.py) uses `UpdateFailedUnreachable` where available and tracks separate awards transitions. Tests verify one message per transition across repeated polls. |
+| `parallel-updates` | Both read-only platforms set `PARALLEL_UPDATES = 0`. The coordinator fetches account data. An independent per-account lock serializes booking submissions. |
+| `reauthentication-flow` | Runtime authentication failure starts one reauthentication flow. The flow verifies donor identity before saving credentials and reloading. [Flow tests](../tests/ha/test_config_flow.py) cover recovery, conflicts and legacy entries. |
+| `test-coverage` | [CI](../.github/workflows/compatibility.yaml) checks combined statement and branch coverage for [every module](../scripts/check_coverage.py). It requires over 95% in each and 100% in the config flow. |
+
+### Booking outcome compatibility
+
+[Home Assistant's action rule](https://contributors.home-assistant.io/core/quality-scale/action-exceptions/)
+calls for exceptions on failures. A caller that does not request response data
+receives an error on a rejected or uncertain booking. For existing automations
+that request a response, both booking actions retain structured `rejected` and
+`unknown` outcomes. Those automations must check `status` before continuing.
+This compatibility choice differs from always raising on rejection. A successful
+search with no matching slot returns `no_match`.
+
+## Bronze
 
 | Bronze rule | Implementation/evidence |
 | --- | --- |
@@ -14,11 +42,11 @@ not a core-team certification or a change to Home Assistant's `custom` classific
 | `config-flow-test-coverage` | Real Home Assistant flow tests cover user setup, errors, duplicate accounts, legacy entries and reauthentication. CI requires 100% statement/branch coverage for `config_flow.py`. |
 | `dependency-transparency` | README and SECURITY document the local unofficial website client. No additional Python runtime requirements remain. |
 | `docs-actions` | README and `services.yaml` describe every action and field, account selection, response data, errors and booking outcomes. |
-| `docs-conditions` | No custom conditions: exempt. README describes standard state/template conditions. |
+| `docs-conditions` | Exempt because there are no custom conditions. README describes standard state/template conditions. |
 | `docs-high-level-description` | README explains purpose, cloud dependency, unofficial provider relationship and supported service. |
 | `docs-installation-instructions` | README includes prerequisites, HACS/manual installation and the account configuration UI. |
 | `docs-removal-instructions` | README explains account removal, uninstall, appointment/account retention and Home Assistant history/backups. |
-| `docs-triggers` | No custom triggers: exempt. README describes standard calendar triggers. |
+| `docs-triggers` | Exempt because there are no custom triggers. README describes standard calendar triggers. |
 | `entity-event-setup` | Entities inherit CoordinatorEntity, which adds/removes coordinator listeners through Home Assistant's lifecycle. Timers belong to the entry's coordinator shutdown. |
 | `entity-unique-id` | IDs use the verified donor identity captured at construction. Existing suffixes and registry identities are preserved; lifecycle tests check migration with a renamed entity. |
 | `has-entity-name` | Shared entity base sets `_attr_has_entity_name = True`; sensor/calendar names describe their purpose. |
@@ -27,12 +55,14 @@ not a core-team certification or a change to Home Assistant's `custom` classific
 | `test-before-setup` | First account refresh succeeds and account identity is checked before platforms/entities are forwarded. Authentication triggers reauth; transient failures trigger setup retry. |
 | `unique-config-entry` | Verified donor IDs prevent duplicates across login aliases. Legacy IDs are backfilled after validation; reauth cannot switch the account behind existing entities. |
 
-## Related improvements beyond Bronze
+## Maintenance checks
 
-Sensitive data is excluded from errors/logs; account-wide actions check administrator
-permissions; booking consent is validated; POST outcomes distinguish confirmed,
-rejected and unknown; auth retries are bounded. Sensor native values and calendar
-ordering use current APIs. Partial response data is handled without invented values.
+Ruff checks McCabe complexity with a maximum of 10 per function. Action handlers
+are separate from registration. Searches and the planner reuse the same
+[availability checks](../custom_components/blood_donor/availability.py). The
+planner and direct booking action share submission and refresh handling. The
+client separately checks the current account and persists the booking guard
+before sending a request.
 
 ## Limits and remaining verification
 
@@ -44,7 +74,7 @@ Do not use a live appointment booking as an automatic smoke test.
 
 Repository settings such as required checks, branch protection and private security
 reporting require maintainer administration outside this code change. They remain
-separate from the integration's Bronze criteria. API contract changes and dependencies
+separate from integration quality checks. API contract changes and dependencies
 managed by Home Assistant still require ongoing maintenance.
 
 ## Source and test evidence
@@ -56,7 +86,7 @@ managed by Home Assistant still require ongoing maintenance.
 - [Normalization](../custom_components/blood_donor/utils.py), [appointment tests](../tests/test_appointments.py) and [entity/calendar tests](../tests/test_entities.py).
 - [Compatibility and coverage gates](../.github/workflows/compatibility.yaml) and [security verification](audit/security-2026-12-14.md).
 
-The merged 1.5.1 candidate passed 148 tests and 171 subtests, with 121 portable
-regressions on each supported baseline, 92% combined coverage and 100% config-flow
-coverage. Review the exact-commit CI results for subsequent candidates, including
-the fresh static-analysis and dependency-advisory gates.
+Use the [development commands](../README.md#quality-and-development) to reproduce
+the checks on the revision under review. The dependency check verifies the
+[reviewed Home Assistant mitigation](audit/security-2026-12-14.md) in the active
+environment. A passing check can still include reviewed metadata findings.

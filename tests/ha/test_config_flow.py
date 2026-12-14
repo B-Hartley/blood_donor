@@ -59,7 +59,7 @@ async def test_user_creates_verified_unique_entry(hass, flow_api):
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == CREDENTIALS["username"]
+    assert result["title"] == "Blood Donor 1"
     assert result["data"] == CREDENTIALS
     assert result["result"].unique_id == "donor-test"
     flow_api.login.assert_awaited_once()
@@ -122,7 +122,9 @@ async def test_legacy_duplicate_backfills_identity(hass, flow_api):
 
 async def test_distinct_account_can_be_added(hass, flow_api):
     MockConfigEntry(
-        domain=DOMAIN, data={**CREDENTIALS, "username": "other@example.invalid"}
+        domain=DOMAIN,
+        title="Blood Donor 1",
+        data={**CREDENTIALS, "username": "other@example.invalid"},
     ).add_to_hass(hass)
     form = await start_user(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -130,6 +132,7 @@ async def test_distinct_account_can_be_added(hass, flow_api):
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Blood Donor 2"
 
 
 @pytest.mark.parametrize("legacy", [False, True])
