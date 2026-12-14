@@ -1,0 +1,592 @@
+"""Small asynchronous client for the Blood Donor website API.
+
+The shared Home Assistant session remains owned by Home Assistant.  Exceptions
+and diagnostic messages deliberately contain no request values or response body.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from time import monotonic
+from typing import Any, Literal
+from urllib.parse import quote
+
+import aiohttp
+
+from .utils import (
+    appointment_is_active,
+    appointment_is_cancelled,
+    appointment_start,
+)
+from .utils import provider_date as account_date
+
+_LOGGER = logging.getLogger(__name__)
+_BASE_URL = "https://my.blood.co.uk/api"
+_ACCOUNT_PATH = "/account/v2/details"
+_LOGIN_TIMEOUT = 10
+_REQUEST_TIMEOUT = 30
+_MAX_BOOKING_ATTEMPTS = 64
+
+
+class BloodDonorError(Exception):
+    """Base error containing only a fixed, safe message."""
+
+    message = "The Blood Donor service could not complete the request."
+
+    def __init__(self) -> None:
+        super().__init__(self.message)
+
+
+class AuthenticationError(BloodDonorError):
+    """The account could not be authenticated."""
+
+    message = "Blood Donor authentication failed. Sign in again."
+
+
+class CannotConnect(BloodDonorError):
+    """The service is unreachable or temporarily unavailable."""
+
+    message = "Cannot connect to the Blood Donor service. Try again later."
+
+
+class InvalidResponse(BloodDonorError):
+    """The service returned an unusable response."""
+
+    message = "The Blood Donor service returned an invalid response."
+
+
+class RateLimited(BloodDonorError):
+    """The service rejected requests because of its rate limit."""
+
+    message = "The Blood Donor service is limiting requests. Try again later."
+
+
+@dataclass(frozen=True, slots=True)
+class BookingResult:
+    """Outcome of a booking; unknown must never be presented as a rejection."""
+
+    status: Literal["confirmed", "rejected", "unknown"]
+    message: str
+    appointment: dict[str, Any] | None = None
+
+
+@dataclass(slots=True)
+class _BookingAttempt:
+    result: BookingResult
+    completed_at: float
+
+
+_UNKNOWN_BOOKING = BookingResult(
+    "unknown",
+    "The booking outcome is unknown. Check your appointments on the Blood "
+    "Donor website before trying to book again. No automatic retry was sent.",
+)
+_REJECTED_BOOKING = BookingResult(
+    "rejected",
+    "The Blood Donor service rejected the booking. Check availability and "
+    "your account on the Blood Donor website.",
+)
+_EXPIRED_BOOKING = BookingResult(
+    "rejected",
+    "The selected appointment time has passed or is invalid. No booking request was sent.",
+)
+
+
+def _utcnow() -> datetime:
+    """Read the clock immediately before a booking mutation."""
+    return datetime.now(UTC)
+
+
+def _donor_identity(value: Any) -> str:
+    """Keep string/integer provider IDs stable without accepting null or bool."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise InvalidResponse()
+    identity = str(value).strip()
+    if not identity:
+        raise InvalidResponse()
+    return identity
+
+
+def _identifier(value: str) -> str:
+    """Validate an identifier before placing it in a path or booking payload."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > 256
+        or value != value.strip()
+        or value in {".", ".."}
+        or any(ord(character) < 32 for character in value)
+    ):
+        raise InvalidResponse()
+    return value
+
+
+def _booking_date(value: str) -> str:
+    """Canonicalize the provider's session date for duplicate checks."""
+    day = account_date(value)
+    if day is None:
+        raise InvalidResponse()
+    return day.isoformat() + "T00:00:00"
+
+
+def _booking_time(value: str) -> str:
+    """Canonicalize minute-resolution provider slot times."""
+    if not isinstance(value, str):
+        raise InvalidResponse()
+    match = re.fullmatch(r"T?(\d{2}):?(\d{2})(?::00)?", value)
+    if not match or int(match[1]) > 23 or int(match[2]) > 59:
+        raise InvalidResponse()
+    return f"T{match[1]}{match[2]}"
+
+
+def _response_list(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """Reject missing result sets instead of treating a failed search as empty."""
+    values = data.get(key)
+    if not isinstance(values, list) or not all(isinstance(row, dict) for row in values):
+        raise InvalidResponse()
+    return values
+
+
+def _matches_booking(appointment: dict[str, Any], payload: dict[str, str]) -> bool:
+    """Match a returned appointment without trusting an ID or time alone."""
+    session = appointment.get("session")
+    if not isinstance(session, dict) or not isinstance(session.get("venue"), dict):
+        return False
+    try:
+        if _booking_date(session.get("sessionDate")) != payload["sessionDate"]:
+            return False
+        if _booking_time(appointment.get("time")) != payload["sessionTime"]:
+            return False
+    except InvalidResponse:
+        return False
+    if str(session["venue"].get("venueId", "")) != payload["venueId"]:
+        return False
+    if (
+        payload["procedureCode"]
+        and appointment.get("procedureCode") != payload["procedureCode"]
+    ):
+        return False
+    session_id = session.get("sessionId", session.get("sessionID"))
+    return session_id is None or str(session_id) == payload["sessionID"]
+
+
+def _booking_metadata_conflicts(
+    appointment: dict[str, Any], payload: dict[str, str], donor_id: str
+) -> bool:
+    """Do not confirm a reply that explicitly identifies a different booking.
+
+    A verified B response may omit optional appointment metadata. When supplied,
+    that metadata must agree with the request before it can establish success.
+    """
+    session = appointment.get("session")
+    session = {} if session is None else session
+    if not isinstance(session, dict):
+        return True
+    venue = session.get("venue")
+    venue = {} if venue is None else venue
+    if not isinstance(venue, dict):
+        return True
+    fields = [
+        (appointment, "donorID", donor_id, _donor_identity),
+        (appointment, "time", payload["sessionTime"], _booking_time),
+        (session, "sessionDate", payload["sessionDate"], _booking_date),
+        (session, "sessionId", payload["sessionID"], str),
+        (session, "sessionID", payload["sessionID"], str),
+        (venue, "venueId", payload["venueId"], str),
+    ]
+    if payload["procedureCode"]:
+        fields.append((appointment, "procedureCode", payload["procedureCode"], str))
+    for source, key, expected, normalize in fields:
+        value = source.get(key)
+        if value is None:
+            continue
+        try:
+            if normalize(value) != expected:
+                return True
+        except InvalidResponse:
+            return True
+    return False
+
+
+class BloodDonorApi:
+    """Authenticated requests and serialized booking for one donor account."""
+
+    def __init__(
+        self, session: aiohttp.ClientSession, username: str, password: str
+    ) -> None:
+        self._session = session
+        self._username = username
+        self._password = password
+        self._access_token: str | None = None
+        self._donor_id = ""
+        self._procedure_type = ""
+        self._auth_lock = asyncio.Lock()
+        self._booking_lock = asyncio.Lock()
+        self._booking_attempts: dict[tuple[str, ...], _BookingAttempt] = {}
+
+    @property
+    def donor_id(self) -> str:
+        """Stable identity validated by login and every account response."""
+        return self._donor_id
+
+    @property
+    def procedure_type(self) -> str:
+        """The account's current default donation procedure, when supplied."""
+        return self._procedure_type
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        operation: str,
+        timeout: int = _REQUEST_TIMEOUT,
+        token: str | None = None,
+        params: dict[str, str] | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> tuple[int, dict[str, Any] | None]:
+        """Perform one bounded request, releasing its response on every exit."""
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        try:
+            async with asyncio.timeout(timeout):
+                response = await self._session.request(
+                    method,
+                    _BASE_URL + path,
+                    headers=headers,
+                    params=params,
+                    json=payload,
+                    allow_redirects=False,
+                )
+                try:
+                    _LOGGER.debug(
+                        "Blood Donor %s returned HTTP %s", operation, response.status
+                    )
+                    if response.status != 200:
+                        return response.status, None
+                    try:
+                        data = await response.json()
+                    except (ValueError, aiohttp.ContentTypeError):
+                        raise InvalidResponse() from None
+                    if not isinstance(data, dict):
+                        raise InvalidResponse()
+                    return response.status, data
+                finally:
+                    response.release()
+        except (TimeoutError, aiohttp.ClientError):
+            raise CannotConnect() from None
+
+    @staticmethod
+    def _check_status(status: int) -> None:
+        """Map HTTP failures without including the untrusted response body."""
+        if status == 200:
+            return
+        if status in {401, 403}:
+            raise AuthenticationError()
+        if status == 429:
+            raise RateLimited()
+        if status >= 500:
+            raise CannotConnect()
+        raise InvalidResponse()
+
+    async def _login_unlocked(self) -> None:
+        self._access_token = None
+        status, data = await self._request(
+            "POST",
+            "/auth/v2/login",
+            operation="login",
+            timeout=_LOGIN_TIMEOUT,
+            payload={
+                "username": self._username,
+                "password": self._password,
+                "platform": "web",
+                "plasmaLoginAllowed": True,
+            },
+        )
+        self._check_status(status)
+        if data is None:
+            raise InvalidResponse()
+        token = data.get("accessToken")
+        account = data.get("accountDetails")
+        if (
+            not isinstance(token, str)
+            or not token
+            or not re.fullmatch(r"[\x21-\x7e]+", token)
+            or not isinstance(account, dict)
+        ):
+            raise InvalidResponse()
+        donor_id = _donor_identity(account.get("donorID"))
+        if self._donor_id and donor_id != self._donor_id:
+            raise AuthenticationError()
+        self._access_token = token
+        self._donor_id = donor_id
+        procedure = account.get("procedureType")
+        if isinstance(procedure, str):
+            self._procedure_type = procedure
+
+    async def login(self) -> bool:
+        """Validate credentials and identity; distinguish transport from auth errors."""
+        async with self._auth_lock:
+            await self._login_unlocked()
+        return True
+
+    async def _ensure_login(self) -> None:
+        if self._access_token:
+            return
+        async with self._auth_lock:
+            if not self._access_token:
+                await self._login_unlocked()
+
+    async def _refresh_login(self, failed_token: str | None) -> None:
+        async with self._auth_lock:
+            if self._access_token == failed_token or not self._access_token:
+                await self._login_unlocked()
+
+    async def _get(
+        self,
+        path: str,
+        *,
+        operation: str,
+        params: dict[str, str] | None = None,
+        timeout: int = _REQUEST_TIMEOUT,
+    ) -> dict[str, Any]:
+        """Retry a read once after authentication expiry, never recursively."""
+        await self._ensure_login()
+        for attempt in range(2):
+            token = self._access_token
+            status, data = await self._request(
+                "GET",
+                path,
+                operation=operation,
+                params=params,
+                token=token,
+                timeout=timeout,
+            )
+            if status == 401 and attempt == 0:
+                await self._refresh_login(token)
+                continue
+            if status in {401, 403} and self._access_token == token:
+                self._access_token = None
+            self._check_status(status)
+            if data is None:
+                raise InvalidResponse()
+            return data
+        raise AuthenticationError()  # Defensive: the second 401 raises above.
+
+    async def get_account_details(self) -> dict[str, Any]:
+        """Read account details and reject any unexpected donor identity."""
+        data = await self._get(
+            _ACCOUNT_PATH, operation="account", timeout=_LOGIN_TIMEOUT
+        )
+        if _donor_identity(data.get("donorID")) != self._donor_id:
+            raise AuthenticationError()
+        account = dict(data)
+        account["donorID"] = self._donor_id
+        procedure = account.get("procedureType")
+        if isinstance(procedure, str):
+            self._procedure_type = procedure
+        return account
+
+    async def get_data(self) -> dict[str, Any]:
+        """Keep healthy account data available when the optional awards read fails."""
+        account = await self.get_account_details()
+        try:
+            awards = await self._get(
+                "/account/awards", operation="awards", timeout=_LOGIN_TIMEOUT
+            )
+        except AuthenticationError:
+            raise
+        except BloodDonorError:
+            _LOGGER.debug("Blood Donor awards are temporarily unavailable")
+            awards = None
+        account["awards"] = awards
+        return account
+
+    async def get_sessions(
+        self, venue_id: str, start_date: str, end_date: str, procedure_code: str = ""
+    ) -> list[dict[str, Any]]:
+        """Read available sessions at a venue."""
+        params = {"startDate": start_date, "endDate": end_date}
+        if procedure_code:
+            params["procedureCode"] = procedure_code
+        data = await self._get(
+            f"/sessions/{quote(_identifier(venue_id), safe='')}",
+            operation="sessions",
+            params=params,
+        )
+        return _response_list(data, "sessions")
+
+    async def get_slots(
+        self, session_id: str, session_date: str, procedure_code: str = ""
+    ) -> list[dict[str, Any]]:
+        """Read available appointment slots for a session."""
+        params = {"sessionDate": session_date}
+        if procedure_code:
+            params["procedureCode"] = procedure_code
+        data = await self._get(
+            f"/appointments/{quote(_identifier(session_id), safe='')}/slots",
+            operation="slots",
+            params=params,
+        )
+        return _response_list(data, "slots")
+
+    async def get_venues(
+        self, search_criteria: str, start_date: str, procedure_code: str = ""
+    ) -> list[dict[str, Any]]:
+        """Search for venues without logging the user's location."""
+        params = {"searchCriteria": search_criteria, "startDate": start_date}
+        if procedure_code:
+            params["procedureCode"] = procedure_code
+        data = await self._get("/venues", operation="venues", params=params)
+        return _response_list(data, "results")
+
+    async def _reconcile_booking(self, payload: dict[str, str]) -> BookingResult:
+        """Only positive readback evidence can resolve an uncertain POST."""
+        try:
+            account = await self.get_account_details()
+            appointments = _response_list(account, "appointments")
+        except BloodDonorError:
+            return _UNKNOWN_BOOKING
+        for appointment in appointments:
+            if (
+                appointment.get("status") == "B"
+                and appointment_is_active(appointment)
+                and _matches_booking(appointment, payload)
+            ):
+                return BookingResult(
+                    "confirmed", "The appointment is booked.", appointment
+                )
+        return _UNKNOWN_BOOKING
+
+    async def _existing_booking(
+        self, payload: dict[str, str], previous: BookingResult | None
+    ) -> BookingResult | None:
+        """Read fresh state before a mutation, including after reload or cancellation."""
+        account = await self.get_account_details()
+        appointments = _response_list(account, "appointments")
+        cancelled = False
+        for appointment in appointments:
+            if not _matches_booking(appointment, payload):
+                continue
+            if appointment.get("status") == "B" and appointment_is_active(appointment):
+                return BookingResult(
+                    "confirmed", "The appointment is already booked.", appointment
+                )
+            if not appointment_is_cancelled(appointment):
+                return _UNKNOWN_BOOKING
+            cancelled = True
+        if previous is not None and previous.status == "confirmed" and not cancelled:
+            # An empty read immediately after success may be propagation delay,
+            # not evidence that a previously confirmed booking was cancelled.
+            return previous
+        return None
+
+    async def _submit_booking(self, payload: dict[str, str]) -> BookingResult:
+        """Send one mutation; an ambiguous answer can only be followed by reads."""
+        try:
+            status, data = await self._request(
+                "POST",
+                "/appointments/book",
+                operation="booking",
+                token=self._access_token,
+                payload=payload,
+            )
+        except (CannotConnect, InvalidResponse):
+            return await self._reconcile_booking(payload)
+        if status in {401, 403, 429}:
+            if status in {401, 403}:
+                self._access_token = None
+            self._check_status(status)
+        if (
+            status == 200
+            and data is not None
+            and data.get("status") == "B"
+            and appointment_is_active(data)
+            and not _booking_metadata_conflicts(data, payload, self._donor_id)
+        ):
+            return BookingResult("confirmed", "The appointment is booked.", data)
+        if status in {400, 404, 409, 410, 422}:
+            return _REJECTED_BOOKING
+        return await self._reconcile_booking(payload)
+
+    def _make_room_for_attempt(self) -> None:
+        """Bound memory while retaining every unresolved or confirmed submission."""
+        if len(self._booking_attempts) < _MAX_BOOKING_ATTEMPTS:
+            return
+        self._booking_attempts = {
+            key: attempt
+            for key, attempt in self._booking_attempts.items()
+            if attempt.result.status != "rejected"
+        }
+        if len(self._booking_attempts) >= _MAX_BOOKING_ATTEMPTS:
+            # Never evict an unknown result merely to permit another write.
+            raise BloodDonorError()
+
+    async def book_appointment(
+        self,
+        *,
+        session_id: str,
+        session_date: str,
+        session_time: str,
+        venue_id: str,
+        procedure_code: str = "",
+    ) -> BookingResult:
+        """Serialize a single booking submission, preserving ambiguous outcomes.
+
+        A rejected call can be explicitly retried later. Calls already waiting
+        for that same attempt share its result. Unknown submissions remain
+        blocked for this client's lifetime until readback confirms success.
+        Later confirmed calls check fresh state before making another submission.
+        """
+        started_at = monotonic()
+        async with self._booking_lock:
+            await self._ensure_login()
+            payload = {
+                "sessionID": _identifier(session_id),
+                "sessionDate": _booking_date(session_date),
+                "sessionTime": _booking_time(session_time),
+                "venueId": _identifier(venue_id),
+                "procedureCode": procedure_code or self._procedure_type,
+                "platform": "web",
+            }
+            key = tuple(payload.values())
+            previous = self._booking_attempts.get(key)
+            if previous and previous.result.status == "unknown":
+                previous.result = await self._reconcile_booking(payload)
+                previous.completed_at = monotonic()
+                return previous.result
+            if previous and previous.completed_at >= started_at:
+                return previous.result
+
+            if existing := await self._existing_booking(
+                payload, previous.result if previous else None
+            ):
+                return existing
+
+            start = appointment_start(
+                {
+                    "session": {"sessionDate": payload["sessionDate"]},
+                    "time": payload["sessionTime"],
+                }
+            )
+            if start is None or start <= _utcnow():
+                return _EXPIRED_BOOKING
+
+            self._make_room_for_attempt()
+            # Record uncertainty before starting the request: cancellation may
+            # occur after the server accepts it but before any reply is received.
+            attempt = _BookingAttempt(_UNKNOWN_BOOKING, monotonic())
+            self._booking_attempts[key] = attempt
+            try:
+                result = await self._submit_booking(payload)
+            except (AuthenticationError, RateLimited):
+                # An explicit rejection before the mutation may be retried by
+                # a later action after credentials/rate limiting are resolved.
+                del self._booking_attempts[key]
+                raise
+            attempt.result = result
+            attempt.completed_at = monotonic()
+            return result
