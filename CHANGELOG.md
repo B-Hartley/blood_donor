@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0 — unreleased
+## 1.6.0 — 14 December 2026
 
 - Require an explicit account for all actions when several accounts are configured,
   even when another account is temporarily unavailable.
