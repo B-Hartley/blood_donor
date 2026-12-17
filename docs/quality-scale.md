@@ -80,7 +80,7 @@ search with no matching slot returns `no_match`.
 | `docs-actions` | README and `services.yaml` describe every action and field, account selection, response data, errors and booking outcomes. |
 | `docs-conditions` | Exempt because there are no custom conditions. README describes standard state/template conditions. |
 | `docs-high-level-description` | README explains purpose, cloud dependency, unofficial provider relationship and supported service. |
-| `docs-installation-instructions` | README includes prerequisites, HACS/manual installation and the account configuration UI. |
+| `docs-installation-instructions` | README includes prerequisites, Marketplace, HACS and manual installation and the account configuration UI. |
 | `docs-removal-instructions` | README explains account removal, uninstall, appointment/account retention and Home Assistant history/backups. |
 | `docs-triggers` | Exempt because there are no custom triggers. README describes standard calendar triggers. |
 | `entity-event-setup` | Entities inherit CoordinatorEntity, which adds/removes coordinator listeners through Home Assistant's lifecycle. Timers belong to the entry's coordinator shutdown. |

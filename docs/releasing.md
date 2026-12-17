@@ -19,7 +19,8 @@
    published release or authorization to deploy.
 6. Merge the reviewed commit, tag the approved version, and publish the release.
    Verify that the release tag points to the intended commit and that the manifest
-   matches it. Confirm that HACS offers the intended version before announcing it.
+   matches it. Confirm that Marketplace or HACS offers the intended version
+   before announcing it.
 
 The maintainer should configure protected main with the required checks and review
 requirements, and enable private vulnerability reporting. Documentation and workflow

@@ -6,7 +6,17 @@ and awards, search venues and available slots, and explicitly book an appointmen
 It uses the website's cloud API; a working internet connection and an existing
 Blood Donor account are required. Website changes can affect this integration.
 
-[Plan the next donation with the optional automation blueprint](#booking-blueprint)
+## Quick install
+
+| Step | Open in your Home Assistant |
+| --- | --- |
+| **1. Install Blood Donor** in Marketplace. Restart if prompted. | [![Open Blood Donor in Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=B-Hartley&repository=blood_donor&category=integration) |
+| **2. Add your account** if setup didn’t open automatically. Sign in with your Blood Donor credentials. | [![Set up Blood Donor in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=blood_donor) |
+| **3. Optional** — Import the [booking blueprint](#booking-blueprint) to plan your next donation. | [![Import blueprint into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FB-Hartley%2Fblood_donor%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fblood_donor.yaml) |
+
+These buttons open your own Home Assistant instance. If prompted, enter your
+Home Assistant URL and confirm the action there. If the repository does not
+open, follow the [Marketplace instructions](#marketplace) below.
 
 ## Requirements and installation
 
@@ -20,13 +30,33 @@ The account must work at `my.blood.co.uk`. Register and resolve any account acce
 or eligibility questions through the official service before configuring it here.
 This integration is for that service, not other UK nations' donation portals.
 
+### Marketplace
+
+Home Assistant **2026.11 and later** includes the
+[Marketplace](https://www.home-assistant.io/integrations/marketplace/).
+If you already installed Blood Donor through HACS, Marketplace migrates it
+automatically. You can keep your existing account and entities.
+
+1. Open **Settings → Marketplace** and search for **Blood Donor**.
+2. If it is missing, choose **Add from link**. Connect GitHub if prompted.
+   Paste `https://github.com/B-Hartley/blood_donor` into **GitHub link** and
+   select **Add**. If asked for a type, choose **Integration**.
+3. Open **Blood Donor**, select **Install**, review the version and confirm.
+   Restart Home Assistant if prompted.
+4. Continue with [account setup](#account-setup).
+
 ### HACS
 
-1. In HACS, add `https://github.com/B-Hartley/blood_donor` as a custom repository
-   of type **Integration**, if it is not already listed.
-2. Download **Blood Donor** and restart Home Assistant.
-3. Open **Settings → Devices & services → Add integration → Blood Donor**.
-4. Enter the email address and password for your Blood Donor account.
+On Home Assistant **2025.1 through 2026.10** with HACS installed,
+[open Blood Donor in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=B-Hartley&repository=blood_donor&category=integration).
+If needed, open **HACS → ⋮ → Custom repositories** and add
+`https://github.com/B-Hartley/blood_donor` as an **Integration**.
+Download **Blood Donor**, restart Home Assistant and continue with account setup.
+
+### Account setup
+
+Open **Settings → Devices & services → Add integration → Blood Donor**.
+Enter the email address and password for your Blood Donor account.
 
 Credentials and the donor identity are checked before the account is added. If
 credentials later stop working, use the reauthentication prompt in Devices &
@@ -51,9 +81,8 @@ booking consent apply to each action call. They are never saved as account optio
 ### Manual installation
 
 Copy the repository's `custom_components/blood_donor` directory into
-`<config>/custom_components/blood_donor`, restart Home Assistant, and follow steps
-3–4 above. Configuration is through the UI; YAML account configuration is not
-supported.
+`<config>/custom_components/blood_donor`, restart Home Assistant and follow
+[account setup](#account-setup). Use the UI to configure your account.
 
 ### Updating to 1.9.0
 
@@ -277,7 +306,7 @@ confirm bookings or cancel appointments.
 
 [![Import blueprint into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FB-Hartley%2Fblood_donor%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fblood_donor.yaml)
 
-Requires Blood Donor **v1.9.0 or later**. HACS installs the integration.
+Requires Blood Donor **v1.9.0 or later**. [Install the integration](#quick-install) first.
 The blueprint is a separate, optional automation template. To import manually,
 open **Settings → Automations & scenes → Blueprints → Import blueprint** and
 paste the [GitHub file link](https://github.com/B-Hartley/blood_donor/blob/main/blueprints/automation/blood_donor.yaml). You can also copy the YAML from
@@ -393,8 +422,9 @@ To remove an account, open **Settings → Devices & services → Blood Donor**, 
 its entry menu, and select **Delete**. This unloads its entities and cancels its
 polling timers. Deleting the integration does not cancel NHS appointments or delete
 the NHS account. Review dependent dashboards and automations. To uninstall the
-code entirely, remove it through HACS or delete `custom_components/blood_donor`
-after removing entries, then restart Home Assistant. Retained recorder history,
+code after removing entries, use **Settings → Marketplace** or HACS on older
+versions. For a manual installation, delete `custom_components/blood_donor`.
+Restart Home Assistant. Retained recorder history,
 backups and persistent notifications follow Home Assistant's own retention rules.
 
 ## Quality and development
