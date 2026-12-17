@@ -19,6 +19,7 @@ from custom_components.blood_donor import service_helpers
 from custom_components.blood_donor.api import BloodDonorApi, BookingResult
 from custom_components.blood_donor.services import async_setup_services
 from tests.http_fixtures import Response
+from tests.translation_helpers import translated_error
 
 NOW = datetime(2026, 12, 14, 9, tzinfo=UTC)
 COMPLETED = {
@@ -197,7 +198,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data["eligibility"]["nextPossibleAppointmentDate"] = (
             "9999-12-31"
         )
-        with self.assertRaisesRegex(ServiceValidationError, "out of range"):
+        with translated_error(self, ServiceValidationError, "out of range"):
             await self.hass.services.async_call(
                 "blood_donor",
                 "booking_helper",
@@ -210,7 +211,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data["eligibility"]["nextPossibleAppointmentDate"] = (
             "2026-12-17"
         )
-        with self.assertRaisesRegex(ServiceValidationError, "before the provider"):
+        with translated_error(self, ServiceValidationError, "before the provider"):
             await self.call(auto_book=True, min_days_from_last_appointment=0)
         self.api.get_sessions.assert_not_awaited()
         self.api.book_appointment.assert_not_awaited()
@@ -221,7 +222,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["status"], "preview")
         self.assertIsNone(response["last_donation_date"])
         self.assertIn("history is unknown", " ".join(response["warnings"]))
-        with self.assertRaisesRegex(ServiceValidationError, "history is unknown"):
+        with translated_error(self, ServiceValidationError, "history is unknown"):
             await self.call(auto_book=True)
         self.api.book_appointment.assert_not_awaited()
 
@@ -232,13 +233,13 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(response["last_donation_date"])
         self.api.book_appointment.assert_awaited_once()
         self.coordinator.data["eligibility"] = {}
-        with self.assertRaisesRegex(ServiceValidationError, "eligibility is unknown"):
+        with translated_error(self, ServiceValidationError, "eligibility is unknown"):
             await self.call(auto_book=True, min_days_from_last_appointment=0)
         self.api.book_appointment.assert_awaited_once()
 
     async def test_failed_refresh_cannot_use_stale_planning_data(self):
         self.coordinator.last_update_success = False
-        with self.assertRaisesRegex(HomeAssistantError, "unavailable after refresh"):
+        with translated_error(self, HomeAssistantError, "unavailable after refresh"):
             await self.call(auto_book=True)
         self.coordinator.async_refresh.assert_awaited_once()
         self.api.get_sessions.assert_not_awaited()
@@ -284,7 +285,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call(auto_book=True))["status"], "no_match")
         self.api.get_slots.assert_not_awaited()
         self.coordinator.data = None
-        with self.assertRaisesRegex(HomeAssistantError, "account data is unavailable"):
+        with translated_error(self, HomeAssistantError, "account data is unavailable"):
             await self.call(auto_book=True)
         self.api.book_appointment.assert_not_awaited()
 
@@ -345,7 +346,7 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.api = BloodDonorApi(session, "test-user", "test-password")
         with (
             patch("custom_components.blood_donor.api._utcnow", return_value=NOW),
-            self.assertRaisesRegex(HomeAssistantError, "current eligibility"),
+            translated_error(self, HomeAssistantError, "current eligibility"),
         ):
             await self.call(auto_book=True)
         self.assertFalse(

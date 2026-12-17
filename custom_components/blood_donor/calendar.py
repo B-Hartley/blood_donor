@@ -38,7 +38,7 @@ async def async_setup_entry(
 class BloodDonorCalendar(BloodDonorEntity, CalendarEntity):
     """A calendar of existing appointments; it never creates or cancels bookings."""
 
-    _attr_name = "Appointments"
+    _attr_translation_key = "appointments"
 
     def __init__(self, coordinator: BloodDonorDataUpdateCoordinator) -> None:
         super().__init__(coordinator, "calendar")

@@ -1,9 +1,30 @@
 # Blood Donor quality review
 
-Version 1.6.0 targets the [Home Assistant Bronze and Silver rules](https://contributors.home-assistant.io/core/quality-scale/rules/).
+Version 1.7.0 targets the [Home Assistant Bronze, Silver and Gold rules](https://contributors.home-assistant.io/core/quality-scale/rules/).
 This is a self-assessment of a custom integration. The core team assigns official
 quality levels to core integrations. The branding requirement and the booking
 response contract below need particular attention when comparing this project with core.
+
+## Gold
+
+| Rule | Implementation and verification |
+| --- | --- |
+| `devices` | One service device per verified donor with a stable identifier, provider, model and official account URL. No donor details in the display metadata. |
+| `diagnostics` | The [diagnostics provider](../custom_components/blood_donor/diagnostics.py) reports operational flags only. [Tests](../tests/ha/test_setup.py) compare the full integration payload through the HA endpoint after success, failure and unload. |
+| `discovery`, `discovery-update-info` | Exempt. The cloud service has no local discovery protocol. Each donor must sign in explicitly. |
+| `docs-data-update` | [Update behaviour](../README.md#entities-and-update-behaviour) explains polling, partial responses and availability. |
+| `docs-examples`, `docs-use-cases` | [Calendar reminders](../README.md#calendar-and-automation), private dashboards, [venue search and booking previews](../README.md#actions). |
+| `docs-known-limitations` | The README covers unofficial API changes, account eligibility, read-only calendar behaviour and uncertain booking outcomes. |
+| `docs-supported-devices`, `docs-supported-functions` | The supported service is my.blood.co.uk. No local hardware is required. The README lists all seven entities and supported actions. |
+| `docs-troubleshooting` | [Troubleshooting](../README.md#privacy-troubleshooting-and-removal) covers authentication, outages, duplicates, missing data and safe diagnostic sharing. |
+| `dynamic-devices`, `stale-devices` | Exempt. An entry represents one account with no child devices. Appointments are calendar events. HA manages device removal with the entry. |
+| `entity-category` | All entities present account data. None are configuration or diagnostic controls. |
+| `entity-device-class` | Next Appointment uses the date class. Credits, counts and provider award labels have no matching sensor class. |
+| `entity-disabled-by-default` | All seven entities serve the primary account use cases and update infrequently through one coordinator. There are no high-volume or diagnostic entities. |
+| `entity-translations`, `icon-translations` | [Resource tests](../tests/test_compatibility.py) compare English strings and icon keys. Platform tests verify registered keys, rendered names, units and dates. |
+| `exception-translations` | HA errors use translation keys with static messages. Tests check keys against the English catalog and exercise translated failures. |
+| `reconfiguration-flow` | Reconfigure and reauthentication share donor verification. [Flow tests](../tests/ha/test_config_flow.py) cover rejected changes and successful updates. |
+| `repair-issues` | Duplicate entries trigger a warning with safe removal guidance. Setup and removal clear it. Expired credentials use native reauthentication. |
 
 ## Silver
 
@@ -18,7 +39,7 @@ response contract below need particular attention when comparing this project wi
 | `log-when-unavailable` | Home Assistant logs transitions for account refreshes. The [coordinator](../custom_components/blood_donor/coordinator.py) uses `UpdateFailedUnreachable` where available and tracks separate awards transitions. Tests verify one message per transition across repeated polls. |
 | `parallel-updates` | Both read-only platforms set `PARALLEL_UPDATES = 0`. The coordinator fetches account data. An independent per-account lock serializes booking submissions. |
 | `reauthentication-flow` | Runtime authentication failure starts one reauthentication flow. The flow verifies donor identity before saving credentials and reloading. [Flow tests](../tests/ha/test_config_flow.py) cover recovery, conflicts and legacy entries. |
-| `test-coverage` | [CI](../.github/workflows/compatibility.yaml) checks combined statement and branch coverage for [every module](../scripts/check_coverage.py). It requires over 95% in each and 100% in the config flow. |
+| `test-coverage` | [CI](../.github/workflows/compatibility.yaml) checks combined statement and branch coverage for [every module](../scripts/check_coverage.py). It requires over 95% in each and 100% in the config flow and diagnostics. |
 
 ### Booking outcome compatibility
 

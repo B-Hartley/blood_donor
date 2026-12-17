@@ -6,6 +6,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -56,14 +57,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -
         # Version 1 entries did not have a unique ID. Backfill only after the
         # provider has validated the identity; never rename registered entities.
         if entry.unique_id is not None and entry.unique_id != api.donor_id:
-            raise ConfigEntryAuthFailed("Sign in with the original donor account")
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="different_account"
+            )
         if any(
             other.entry_id != entry.entry_id and other.unique_id == api.donor_id
             for other in hass.config_entries.async_entries(DOMAIN)
         ):
-            raise ConfigEntryError(
-                "This donor account is already configured in another entry"
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                f"duplicate_account_{entry.entry_id}",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="duplicate_account",
             )
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="duplicate_account"
+            )
+        ir.async_delete_issue(hass, DOMAIN, f"duplicate_account_{entry.entry_id}")
         if entry.unique_id is None:
             hass.config_entries.async_update_entry(entry, unique_id=api.donor_id)
 
@@ -87,6 +99,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) 
 
 async def async_remove_entry(hass: HomeAssistant, entry: BloodDonorConfigEntry) -> None:
     """Remove entry-owned local metadata only on explicit removal."""
+    ir.async_delete_issue(hass, DOMAIN, f"duplicate_account_{entry.entry_id}")
     try:
         await _booking_journal(hass, entry).async_remove()
     except OSError:

@@ -60,6 +60,15 @@ and is removed when the config entry is explicitly deleted. Backups or manual fi
 removal can defeat it; this is not provider-side idempotency. A restored marker
 without positive readback must be checked on the official website.
 
+## Diagnostics
+
+The integration builds a small report from operational flags. It excludes login
+data, identifiers, labels, raw failures, appointment dates, venues, awards data,
+timers and booking records. Downloading it does not contact the donor service.
+Home Assistant adds its own system and integration metadata and may include
+repair details and an entry identifier in the filename. Review the entire file
+and rename it before sharing. Avoid public uploads of unreviewed diagnostics.
+
 ## Dependencies and maintenance
 
 There are no additional Python runtime requirements. HTTP and time-zone support use

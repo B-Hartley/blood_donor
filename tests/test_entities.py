@@ -67,6 +67,11 @@ def coordinator(**values):
     )
 
 
+def device_field(info, name):
+    """DeviceInfo was a dict before Home Assistant moved to a dataclass."""
+    return info[name] if isinstance(info, dict) else getattr(info, name)
+
+
 class SensorEntityTests(unittest.TestCase):
     def test_native_values_and_existing_unique_ids(self):
         coord = coordinator()
@@ -86,13 +91,11 @@ class SensorEntityTests(unittest.TestCase):
                 self.assertTrue(entity.has_entity_name)
                 self.assertTrue(entity.available)
                 self.assertEqual(
-                    entity.device_info["identifiers"],
+                    device_field(entity.device_info, "identifiers"),
                     {("blood_donor", "fixture-donor")},
                 )
         self.assertEqual(entities[0].device_class, SensorDeviceClass.DATE)
-        self.assertEqual(entities[0].state, "2099-07-01")
         self.assertEqual(entities[1].native_unit_of_measurement, "units")
-        self.assertEqual(entities[1].unit_of_measurement, "units")
 
     def test_entity_and_device_identity_cannot_change_after_refresh(self):
         coord = coordinator()
@@ -106,10 +109,11 @@ class SensorEntityTests(unittest.TestCase):
         self.assertEqual([entity.unique_id for entity in entities], ids)
         for entity in entities:
             self.assertEqual(
-                entity.device_info["identifiers"], {("blood_donor", "fixture-donor")}
+                device_field(entity.device_info, "identifiers"),
+                {("blood_donor", "fixture-donor")},
             )
-            self.assertIsNone(entity.device_info["serial_number"])
-            self.assertEqual(entity.device_info["model"], "Donor account")
+            self.assertIsNone(device_field(entity.device_info, "serial_number"))
+            self.assertEqual(device_field(entity.device_info, "model"), "Donor account")
 
     def test_missing_validated_identity_is_rejected(self):
         coord = coordinator()

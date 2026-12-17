@@ -37,8 +37,13 @@ services. Reauthentication retains the account and its existing entities.
 | Email address | The email address you use to sign in at my.blood.co.uk. |
 | Password | Your current Blood Donor password. The form masks this field. |
 
-There are no integration options to configure after setup. Use the reauthentication
-prompt to update credentials for the same donor. Search preferences and automatic
+To update a login before a refresh fails, open **Settings → Devices & services →
+Blood Donor**, select the account menu and choose **Reconfigure**. Enter the current
+credentials for the same donor. The form suggests the email and leaves the password
+blank. Older entries without a verified donor ID require the original email until
+the first successful login. Add a separate entry for a different donor.
+
+There are no additional account options. Search preferences and automatic
 booking consent apply to each action call. They are never saved as account options.
 
 ### Manual installation
@@ -47,6 +52,13 @@ Copy the repository's `custom_components/blood_donor` directory into
 `<config>/custom_components/blood_donor`, restart Home Assistant, and follow steps
 3–4 above. Configuration is through the UI; YAML account configuration is not
 supported.
+
+### Updating to 1.7.0
+
+Restart Home Assistant after updating. Existing account and entity identifiers
+are preserved. The account appears as a service device with a link to the
+official website. Check **Settings → System → Repairs** if an older duplicate
+account fails to load.
 
 ### Updating to 1.6.0
 
@@ -252,7 +264,41 @@ triggers or conditions. The calendar is read-only: it displays existing account
 appointments and does not itself book appointments. There is no automatic Google
 Calendar synchronization provided by this integration.
 
+For a reminder one day before each appointment, paste this into the automation
+YAML editor and select your own calendar. Anyone with access to notifications
+may see the reminder, so the message omits the venue and donor name.
+
+```yaml
+alias: Appointment reminder
+triggers:
+  - trigger: calendar
+    entity_id: calendar.blood_donor_appointments
+    event: start
+    offset: "-24:00:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      message: "Check tomorrow’s appointment details in your account."
+mode: queued
+```
+
+A calendar reminder depends on Home Assistant knowing about the appointment
+before the trigger time. For short-notice bookings, check the provider directly.
+You can also use the donation credit and milestone sensors on a private dashboard.
+
 ## Privacy, troubleshooting and removal
+
+- **Duplicate account in Repairs** — Identify the working entry and check which
+  entities your automations use before deleting the redundant entry. If you
+  removed the conflicting entry, reload the one you kept.
+- **Awards unavailable** — Check the website and wait for the next refresh.
+  Appointment data can still work during an awards outage.
+- **Incomplete appointments** — Verify the dates on the official website before
+  making a booking. Missing history can prevent a safe recommendation.
+- **Diagnostics** — From the account menu select **Download diagnostics**.
+  Blood Donor reports the entry state and version, refresh success when loaded,
+  and data availability after a successful update. Review the filename and Home
+  Assistant system metadata before sharing privately.
 
 Credentials are stored in Home Assistant's configuration entry storage. Donor
 information may appear in entity state, history, action responses, persistent
@@ -278,7 +324,7 @@ backups and persistent notifications follow Home Assistant's own retention rules
 
 ## Quality and development
 
-This custom integration targets the applicable [Home Assistant Silver
+This custom integration targets the applicable [Home Assistant Gold
 requirements](https://contributors.home-assistant.io/core/quality-scale/rules/).
 The [quality checklist](docs/quality-scale.md) records evidence and differences
 from core, including branding and the response format for booking outcomes.

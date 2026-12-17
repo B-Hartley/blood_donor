@@ -40,6 +40,7 @@ _MAX_BOOKING_ATTEMPTS = 64
 class BloodDonorError(Exception):
     """Base error containing only a fixed, safe message."""
 
+    translation_key = "request_failed"
     message = "The Blood Donor request could not be completed."
 
     def __init__(self) -> None:
@@ -49,24 +50,28 @@ class BloodDonorError(Exception):
 class AuthenticationError(BloodDonorError):
     """The account could not be authenticated."""
 
+    translation_key = "invalid_auth"
     message = "Blood Donor authentication failed. Sign in again."
 
 
 class CannotConnect(BloodDonorError):
     """The service is unreachable or temporarily unavailable."""
 
+    translation_key = "cannot_connect"
     message = "The Blood Donor service could not be reached. Try again later."
 
 
 class InvalidResponse(BloodDonorError):
     """The service returned an unusable response."""
 
+    translation_key = "invalid_response"
     message = "The Blood Donor service returned an invalid response."
 
 
 class BookingEligibilityError(BloodDonorError):
     """The final account read does not authorize the selected automatic booking."""
 
+    translation_key = "booking_eligibility"
     message = (
         "Automatic booking stopped because current eligibility or donation "
         "history does not support the selected date. No booking request was sent."
@@ -76,12 +81,14 @@ class BookingEligibilityError(BloodDonorError):
 class BookingStorageError(BloodDonorError):
     """The local write-ahead booking guard cannot be trusted."""
 
+    translation_key = "booking_storage"
     message = "Booking safety record unavailable. No new booking request was sent."
 
 
 class RateLimited(BloodDonorError):
     """The service rejected requests because of its rate limit."""
 
+    translation_key = "rate_limited"
     message = "The Blood Donor service is rate limiting requests. Try again later."
 
 
