@@ -201,6 +201,7 @@ async def async_submit_booking(
     appointment: dict[str, Any],
     *,
     spacing: int | None = None,
+    max_upcoming: int | None = None,
 ) -> dict[str, Any]:
     """Submit only booking fields and keep a confirmed result if refresh fails."""
     parameters = {
@@ -215,6 +216,8 @@ async def async_submit_booking(
     }
     if spacing is not None:
         parameters["min_days_from_last_appointment"] = spacing
+    if max_upcoming is not None:
+        parameters["max_upcoming"] = max_upcoming
     result = await async_api_call(
         hass, entry, entry.runtime_data.api.book_appointment(**parameters)
     )

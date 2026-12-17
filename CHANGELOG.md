@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0 — 17 December 2026
+
+- Add an optional Home Assistant automation blueprint for whole blood and platelets. Choose a venue, weekday, UK time, tolerance, minimum spacing and appointment limit.
+- Preview by default. Automatic booking and manual booking have separate controls. Add optional notify recipients and writable calendar copies for confirmed appointments.
+- Check the appointment limit on refresh and again before submission. Include the UK offset in the planner's appointment start time.
+
 ## 1.8.1 — 17 December 2026
 
 - Apply personal spacing from the latest active upcoming appointment when planning the next booking, even when completed history is unavailable. Automations with explicit automatic booking enabled can now proceed in this case.

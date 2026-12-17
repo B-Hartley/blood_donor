@@ -42,6 +42,23 @@ class SourceCompatibilityTests(unittest.TestCase):
                 {"venue_id": "test", "start_date": "bad-date"}
             )
 
+    def test_booking_blueprint_schema(self):
+        from homeassistant.components.automation.config import (
+            AUTOMATION_BLUEPRINT_SCHEMA,
+        )
+        from homeassistant.components.blueprint.models import Blueprint
+        from homeassistant.util.yaml import load_yaml_dict
+
+        path = ROOT.parents[1] / "blueprints/automation/blood_donor.yaml"
+        blueprint = Blueprint(
+            load_yaml_dict(path),
+            expected_domain="automation",
+            schema=AUTOMATION_BLUEPRINT_SCHEMA,
+        )
+        self.assertFalse(blueprint.inputs["book"]["default"])
+        self.assertFalse(blueprint.inputs["manual_book"]["default"])
+        self.assertEqual(blueprint.inputs["calendars"]["default"], [])
+
     def test_translation_resources_and_icons_match(self):
         strings = json.loads((ROOT / "strings.json").read_text(encoding="utf-8"))
         self.assertEqual(

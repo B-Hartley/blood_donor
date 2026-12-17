@@ -11,7 +11,17 @@ from .utils import (
     appointment_start,
     provider_date,
     text_value,
+    upcoming_appointments,
 )
+
+
+def has_booking_capacity(
+    data: Mapping[str, object], now: datetime, limit: int
+) -> bool:
+    """Only use a complete, normalized account snapshot for the booking cap."""
+    return data.get("appointments_available") is True and len(
+        upcoming_appointments(data.get("appointments"), now)
+    ) < limit
 
 
 def _completed(appointment: dict[str, object]) -> bool:
