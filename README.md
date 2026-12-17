@@ -53,6 +53,13 @@ Copy the repository's `custom_components/blood_donor` directory into
 3–4 above. Configuration is through the UI; YAML account configuration is not
 supported.
 
+### Updating to 1.8.1
+
+Review automations with `auto_book: true`. When a complete appointment list
+contains future bookings, the planner can now apply your spacing preference
+even if no completed donation is visible. Preview with `auto_book: false` to
+check the date before enabling automatic submissions.
+
 ### Updating to 1.8.0
 
 Restart Home Assistant after updating. There are no new account settings or
@@ -206,11 +213,17 @@ Providing both is an error. Preview is the default and makes no booking request.
 The strings `"false"`, `"off"` and `"0"` are treated as false rather than consent.
 Set `auto_book: true` only when you intend to create the suggested appointment.
 
-The minimum-days setting is a **personal scheduling preference**, not an NHS rule
-or a calculated medical donation interval. No appointment is invented as a fallback
-when history is missing. Future and cancelled appointments are not treated as
-completed donations. Automatic booking is blocked if the information needed to
-apply the requested spacing or the provider's eligibility date is unavailable.
+The minimum-days setting is a **personal scheduling preference**. The planner
+counts calendar days from the latest active upcoming appointment or, if there
+is none, the latest verified completed donation. It also respects the provider's
+earliest date. For example, 14 days after a Wednesday booking means the Wednesday
+two weeks later at the earliest.
+
+The response field `spacing_from_date` shows the starting date for that interval.
+The separate `last_donation_date` remains empty when completion is unknown.
+A scheduled booking, a credit change or an ambiguous status code alone cannot
+establish a donation. An incomplete appointment list or missing starting date
+blocks automatic booking when spacing is enabled.
 The integration checks these constraints again immediately before submitting a
 booking. A preview explains any missing information. Set the preference to
 zero only if you intentionally do not want it applied; provider eligibility is

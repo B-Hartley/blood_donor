@@ -18,6 +18,7 @@ from custom_components.blood_donor import booking_helper as helper
 from custom_components.blood_donor import service_helpers
 from custom_components.blood_donor.api import BloodDonorApi, BookingResult
 from custom_components.blood_donor.services import async_setup_services
+from custom_components.blood_donor.utils import normalize_account_data
 from tests.http_fixtures import Response
 from tests.translation_helpers import translated_error
 
@@ -32,6 +33,10 @@ DATA = {
     "appointments": [COMPLETED],
     "eligibility": {"nextPossibleAppointmentDate": "2026-12-15T00:00:00"},
 }
+
+
+def scheduled(day, **fields):
+    return {"session": {"sessionDate": day}, "time": "T1255", "status": "B", **fields}
 
 
 class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
@@ -215,6 +220,31 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
             await self.call(auto_book=True, min_days_from_last_appointment=0)
         self.api.get_sessions.assert_not_awaited()
         self.api.book_appointment.assert_not_awaited()
+
+    async def test_future_only_account_uses_latest_booking_for_spacing(self):
+        self.coordinator.data = normalize_account_data(
+            {
+                "appointments": [scheduled("2027-01-06"), scheduled("2026-12-23")],
+                "eligibility": {"nextPossibleAppointmentDate": "2027-01-20"},
+            }
+        )
+        for auto in (False, True):
+            result = await self.hass.services.async_call(
+                "blood_donor",
+                "booking_helper",
+                {
+                    "venue_id": "venue",
+                    "target_day_of_week": "wednesday",
+                    "auto_book": auto,
+                },
+                blocking=True,
+                return_response=True,
+            )
+            self.assertEqual(result["appointment"]["date"], "2027-01-20")
+            self.assertIsNone(result["last_donation_date"])
+            self.assertEqual(result["spacing_from_date"], "2027-01-06")
+            self.assertEqual(result["warnings"], [])
+            self.assertEqual(self.api.book_appointment.await_count, int(auto))
 
     async def test_unknown_history_allows_warning_preview_and_blocks_auto_book(self):
         self.coordinator.data["appointments"] = []
@@ -455,6 +485,48 @@ class PlanningLogicTests(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertIsNone(helper.last_completed_donation(data, NOW))
         self.assertEqual(helper.last_completed_donation(DATA, NOW), date(2026, 11, 20))
+
+    def test_completed_flag_and_ambiguous_history(self):
+        done = scheduled("2026-12-04", isCompleted=True)
+        older = scheduled("2026-12-01")
+        newer = scheduled("2026-12-07")
+        for items, expected in [
+            ([older, done], date(2026, 12, 4)),
+            ([done, newer], None),
+            ([{**COMPLETED, "isCompleted": False}], None),
+            ([{**done, "cancelled": True}], None),
+        ]:
+            with self.subTest(items=items):
+                data = normalize_account_data({"appointments": items})
+                self.assertEqual(helper.last_completed_donation(data, NOW), expected)
+
+    def test_spacing_checks_both_appointments_and_provider_date(self):
+        future = scheduled("2027-01-06")
+        data = {
+            **DATA,
+            "appointments": [
+                COMPLETED,
+                future,
+                scheduled("2027-02-01", isCancelled=True),
+            ],
+        }
+        constraints = helper.planning_constraints(data, NOW, 14)
+        self.assertEqual(constraints.last_donation_date, date(2026, 11, 20))
+        self.assertEqual(constraints.earliest_date, date(2027, 1, 20))
+        self.assertIsNone(helper.planning_constraints(data, NOW, 0).spacing_from_date)
+        for change in [
+            {"appointments_available": False},
+            {"appointments": [future, {}]},
+            {"eligibility": {}},
+            {"appointments": [scheduled("2027-01-06", isCancelled=True)]},
+            {"appointments": [scheduled("2027-01-06", isCompleted=True)]},
+        ]:
+            with self.subTest(change=change):
+                self.assertFalse(
+                    helper.planning_constraints(
+                        {**data, **change}, NOW, 14
+                    ).automatic_booking_allowed
+                )
 
     def test_user_spacing_cannot_weaken_provider_eligibility(self):
         constraints = helper.planning_constraints(DATA, NOW, 0)
