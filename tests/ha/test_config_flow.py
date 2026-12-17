@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.blood_donor.api import (
@@ -20,12 +21,14 @@ CREDENTIALS = {"username": "person@example.invalid", "password": "test-password"
 
 
 @pytest.fixture
-def flow_api():
+def flow_api(hass):
     api = Mock(login=AsyncMock(return_value=True), donor_id="donor-test")
     with patch(
         "custom_components.blood_donor.config_flow.BloodDonorApi", return_value=api
-    ):
+    ) as client:
         yield api
+        for call in client.call_args_list:
+            assert call.args[0] is async_get_clientsession(hass)
 
 
 @pytest.fixture(autouse=True)

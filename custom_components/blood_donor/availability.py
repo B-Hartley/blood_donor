@@ -2,8 +2,7 @@
 
 from typing import Any
 
-import voluptuous as vol
-
+from .compat import vol
 from .service_helpers import (
     finite_number,
     normalize_time,
@@ -28,8 +27,8 @@ def available_sessions(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         periods = session.get("periods")
         if not session_id or not isinstance(periods, list):
             continue
-        available = [_period_summary(period) for period in periods]
-        available = [period for period in available if period is not None]
+        summaries = map(_period_summary, periods)
+        available = [period for period in summaries if period is not None]
         count = sum(period["available_slots"] for period in available)
         if count:
             result.append(

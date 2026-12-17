@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .utils import AccountSnapshot, normalize_account_data
 
 if TYPE_CHECKING:
     from .coordinator import BloodDonorDataUpdateCoordinator
@@ -37,9 +38,13 @@ class BloodDonorEntity(CoordinatorEntity["BloodDonorDataUpdateCoordinator"]):
         )
 
     @property
-    def account_data(self) -> dict[str, Any]:
+    def account_data(self) -> AccountSnapshot:
         """Return the last normalized snapshot, or an empty unavailable view."""
-        return self.coordinator.data if isinstance(self.coordinator.data, dict) else {}
+        return (
+            self.coordinator.data
+            if isinstance(self.coordinator.data, dict)
+            else normalize_account_data({})
+        )
 
     @property
     def available(self) -> bool:

@@ -1,9 +1,24 @@
 # Blood Donor quality review
 
-Version 1.7.0 targets the [Home Assistant Bronze, Silver and Gold rules](https://contributors.home-assistant.io/core/quality-scale/rules/).
+Version 1.8.0 targets the [Home Assistant Bronze through Platinum rules](https://contributors.home-assistant.io/core/quality-scale/rules/).
 This is a self-assessment of a custom integration. The core team assigns official
 quality levels to core integrations. The branding requirement and the booking
 response contract below need particular attention when comparing this project with core.
+
+## Platinum
+
+| Rule | Implementation and verification |
+| --- | --- |
+| [Async dependency](https://contributors.home-assistant.io/core/quality-scale/async-dependency/) | The [bundled client](../custom_components/blood_donor/api.py) awaits aiohttp requests and response reads. It bounds request duration and releases responses on exit. The [booking journal](../custom_components/blood_donor/booking_journal.py) runs disk access in Home Assistant’s executor. |
+| [Inject web session](https://contributors.home-assistant.io/core/quality-scale/inject-websession/) | Both setup and credential validation pass the session from `async_get_clientsession(hass)` into the client. [Flow](../tests/ha/test_config_flow.py) and [setup](../tests/ha/test_setup.py) fixtures check session identity. Home Assistant owns its lifetime. |
+| [Strict typing](https://contributors.home-assistant.io/core/quality-scale/strict-typing/) | [CI](../.github/workflows/compatibility.yaml) runs strict mypy on the entire integration, including the bundled client. The package ships `py.typed`. The coordinator publishes a typed account snapshot and the platforms share a typed config entry. |
+
+Core maintains a central `.strict-typing` list. This custom repository enforces
+strict mode in [pyproject.toml](../pyproject.toml) and CI against the current
+test baseline. Both supported versions run the portable runtime tests. The
+[compatibility module](../custom_components/blood_donor/compat.py) uses the
+schema library selected by Home Assistant at runtime. Provider JSON still
+requires runtime validation because the remote API can change.
 
 ## Gold
 

@@ -18,3 +18,9 @@ branch = true
 [tool.coverage.report]
 show_missing = true
 precision = 2
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["custom_components/blood_donor"]
+warn_unused_configs = true

@@ -1,8 +1,8 @@
 """Shared planning constraints for search and final booking preflight."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
 
 from .utils import (
     PROVIDER_TIME_ZONE,
@@ -13,7 +13,7 @@ from .utils import (
 )
 
 
-def last_completed_donation(data: dict[str, Any], now: datetime) -> date | None:
+def last_completed_donation(data: Mapping[str, object], now: datetime) -> date | None:
     """Return known completed history; a past booking is not evidence of donation."""
     appointments = data.get("appointments")
     if data.get("appointments_available") is False or not isinstance(
@@ -56,7 +56,7 @@ class PlanningConstraints:
 
 
 def planning_constraints(
-    data: dict[str, Any], now: datetime, spacing: int
+    data: Mapping[str, object], now: datetime, spacing: int
 ) -> PlanningConstraints:
     """Combine provider eligibility and personal spacing without inventing either."""
     eligibility = data.get("eligibility")

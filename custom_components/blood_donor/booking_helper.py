@@ -3,14 +3,15 @@
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .availability import available_sessions, slot_summaries
+from .compat import vol
 from .const import DOMAIN
+from .coordinator import BloodDonorDataUpdateCoordinator
 from .planning import PlanningConstraints, last_completed_donation, planning_constraints
 from .service_helpers import (
     async_api_call,
@@ -100,7 +101,9 @@ SERVICE_SCHEMA_BOOKING_HELPER = vol.All(
 )
 
 
-async def get_last_donation_date(hass: HomeAssistant, coordinator: Any) -> date | None:
+async def get_last_donation_date(
+    hass: HomeAssistant, coordinator: BloodDonorDataUpdateCoordinator
+) -> date | None:
     """Compatibility helper: never fabricate history after a missing or failed read."""
     if not coordinator.data or not coordinator.last_update_success:
         try:
@@ -115,7 +118,7 @@ async def get_last_donation_date(hass: HomeAssistant, coordinator: Any) -> date 
 def resolve_target_date(data: dict[str, Any], earliest: date) -> date:
     """Use an explicit date exactly, or compute the next preferred weekday."""
     if "target_date" in data:
-        target = data["target_date"]
+        target: date = data["target_date"]
         if target < earliest:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="before_eligibility"
@@ -214,7 +217,7 @@ def _preview_response(
 
 def _planner_notification(response: dict[str, Any]) -> str:
     """Keep notification formatting separate from request and booking decisions."""
-    message = response["message"]
+    message: str = response["message"]
     if appointment := response["appointment"]:
         message += f"\n\n{appointment['date']} at {appointment['time']}."
     if response["warnings"]:

@@ -6,7 +6,7 @@ import math
 import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, Literal, TypedDict, overload
 from zoneinfo import ZoneInfo
 
 PROVIDER_TIME_ZONE = ZoneInfo("Europe/London")
@@ -44,7 +44,15 @@ def provider_identifier(value: Any) -> str:
     return ""
 
 
-def number_value(value: Any, *, integer: bool = False) -> int | float | None:
+@overload
+def number_value(value: object, *, integer: Literal[True]) -> int | None: ...
+
+
+@overload
+def number_value(value: object, *, integer: bool = False) -> int | float | None: ...
+
+
+def number_value(value: object, *, integer: bool = False) -> int | float | None:
     """Return a finite, nonnegative count or credit value, or unknown."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
@@ -248,7 +256,7 @@ def _normalize_appointment(appointment: Any) -> dict[str, Any] | None:
     end = appointment_end(result)
     if start is None or end is None:
         return None
-    raw_venue = raw_session.get("venue")
+    raw_venue = raw_session.get("venue") if isinstance(raw_session, dict) else None
     venue = _fields(raw_venue, "venueName")
     raw_address = raw_venue.get("address") if isinstance(raw_venue, dict) else None
     address = _fields(raw_address, "postcode")
@@ -299,9 +307,18 @@ def _normalize_awards(value: Any) -> dict[str, Any] | None:
     return awards
 
 
-def normalize_account_data(raw: dict[str, Any]) -> dict[str, Any]:
+class AccountSnapshot(TypedDict):
+    """Fields available after a successful coordinator refresh."""
+
+    appointments: list[dict[str, Any]]
+    appointments_available: bool
+    donationCredit: int | float | None
+    awards: dict[str, Any] | None
+    eligibility: dict[str, Any]
+
+
+def normalize_account_data(raw: dict[str, Any]) -> AccountSnapshot:
     """Normalize a refresh while preserving source data and healthy fields."""
-    data: dict[str, Any] = {}
     source = raw.get("appointments")
     appointments = []
     complete = (
@@ -313,9 +330,10 @@ def normalize_account_data(raw: dict[str, Any]) -> dict[str, Any]:
             complete = False
         else:
             appointments.append(appointment)
-    data["appointments"] = sorted(appointments, key=lambda item: item["_start"])
-    data["appointments_available"] = complete
-    data["donationCredit"] = number_value(raw.get("donationCredit"))
-    data["awards"] = _normalize_awards(raw.get("awards"))
-    data["eligibility"] = _fields(raw.get("eligibility"), "nextPossibleAppointmentDate")
-    return data
+    return {
+        "appointments": sorted(appointments, key=lambda item: item["_start"]),
+        "appointments_available": complete,
+        "donationCredit": number_value(raw.get("donationCredit")),
+        "awards": _normalize_awards(raw.get("awards")),
+        "eligibility": _fields(raw.get("eligibility"), "nextPossibleAppointmentDate"),
+    }
