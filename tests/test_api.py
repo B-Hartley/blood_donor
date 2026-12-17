@@ -652,6 +652,33 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
                     )
                 self.assertEqual(booking_calls(session), [])
 
+    async def test_fresh_future_booking_rechecks_spacing_before_post(self):
+        for day in ("2026-12-15", "2026-12-16"):
+            earlier = {"status": "B", "time": "T0910", "session": {"sessionDate": day}}
+            api, session = client(
+                Response(LOGIN),
+                Response(
+                    {
+                        **ACCOUNT,
+                        "eligibility": {"nextPossibleAppointmentDate": "2026-12-16"},
+                        "appointments": [earlier],
+                    }
+                ),
+                Response(APPOINTMENT),
+            )
+            if day == "2026-12-15":
+                result = await api.book_appointment(
+                    **BOOKING, min_days_from_last_appointment=1
+                )
+                self.assertEqual(result.status, "confirmed")
+                self.assertEqual(len(booking_calls(session)), 1)
+            else:
+                with self.assertRaises(BookingEligibilityError):
+                    await api.book_appointment(
+                        **BOOKING, min_days_from_last_appointment=1
+                    )
+                self.assertEqual(booking_calls(session), [])
+
     async def test_fresh_eligibility_and_history_allow_automatic_booking(self):
         api, session = client(
             Response(LOGIN),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.1 — 17 December 2026
+
+- Apply personal spacing from the latest active upcoming appointment when planning the next booking, even when completed history is unavailable. Automations with explicit automatic booking enabled can now proceed in this case.
+- Report the spacing date separately from completed donations. Recognize explicit completion flags and exclude cancelled appointments.
+- Recheck provider eligibility and spacing before submission. Preview remains the default.
+
+Restart Home Assistant after updating. Check existing automatic booking settings and preview the result before enabling new automations.
+
 ## 1.8.0 — 17 December 2026
 
 - Check the integration and bundled API client with strict mypy in CI.

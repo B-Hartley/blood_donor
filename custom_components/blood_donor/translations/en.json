@@ -190,7 +190,7 @@
         },
         "min_days_from_last_appointment": {
           "name": "Personal spacing preference",
-          "description": "Minimum whole days after a known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies."
+          "description": "Minimum calendar days after the latest upcoming appointment or, if none, the last known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies."
         },
         "procedure_code": {
           "name": "Procedure code",
@@ -198,7 +198,7 @@
         },
         "auto_book": {
           "name": "Auto book",
-          "description": "Explicitly enable booking. The default only previews a candidate; missing eligibility or required history prevents automatic booking."
+          "description": "Explicitly enable booking. The default only previews a candidate; missing eligibility or unverifiable spacing prevents automatic booking."
         }
       }
     },
@@ -279,7 +279,7 @@
       "message": "Automatic booking stopped because provider eligibility is unknown. Check your account on blood.co.uk."
     },
     "missing_history": {
-      "message": "Automatic booking stopped because completed donation history is unknown. Check your account on blood.co.uk."
+      "message": "Automatic booking stopped because completed donation history is unknown and no reliable upcoming appointment is available for spacing. Check your account on blood.co.uk."
     },
     "no_accounts": {
       "message": "No Blood Donor account is configured."

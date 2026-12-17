@@ -209,6 +209,9 @@ def _preview_response(
         "provider_earliest_date": constraints.provider_earliest_date.isoformat()
         if constraints.provider_earliest_date
         else None,
+        "spacing_from_date": constraints.spacing_from_date.isoformat()
+        if constraints.spacing_from_date
+        else None,
         "last_donation_date": constraints.last_donation_date.isoformat()
         if constraints.last_donation_date
         else None,
