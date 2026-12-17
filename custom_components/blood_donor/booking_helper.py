@@ -12,7 +12,12 @@ from .availability import available_sessions, slot_summaries
 from .compat import vol
 from .const import DOMAIN
 from .coordinator import BloodDonorDataUpdateCoordinator
-from .planning import PlanningConstraints, last_completed_donation, planning_constraints
+from .planning import (
+    PlanningConstraints,
+    has_booking_capacity,
+    last_completed_donation,
+    planning_constraints,
+)
 from .service_helpers import (
     async_api_call,
     async_refresh_checked,
@@ -72,6 +77,14 @@ def validate_spacing(value: Any) -> int:
     return int(result)
 
 
+def validate_limit(value: Any) -> int:
+    """Reject fractional counts and invalid limits."""
+    count = finite_number(value, 20)
+    if count < 1 or not count.is_integer():
+        raise vol.Invalid("expected a whole number from 1 to 20")
+    return int(count)
+
+
 def _one_date_mode(data: dict[str, Any]) -> dict[str, Any]:
     if ("target_date" in data) == ("target_day_of_week" in data):
         raise vol.Invalid("provide exactly one of target_date or target_day_of_week")
@@ -90,6 +103,7 @@ SERVICE_SCHEMA_BOOKING_HELPER = vol.All(
                 value, 12
             ),
             vol.Optional("procedure_code", default=""): procedure_code,
+            vol.Optional("max_upcoming"): validate_limit,
             vol.Optional("auto_book", default=False): validate_auto_book,
             vol.Optional(
                 "min_days_from_last_appointment", default=14
@@ -178,6 +192,7 @@ def select_best_slot(
     )
     return {
         "date": target_date.isoformat(),
+        "start": start.isoformat(),
         "day_of_week": target_date.strftime("%A"),
         "time": start.strftime("%H:%M"),
         "venue_id": venue_id,
@@ -241,6 +256,17 @@ async def async_booking_helper(call: ServiceCall) -> dict[str, Any]:
             translation_domain=DOMAIN, translation_key="missing_account_data"
         )
     now = _provider_now()
+    limit = call.data.get("max_upcoming")
+    if limit is not None and not has_booking_capacity(coordinator.data, now, limit):
+        return {
+            "config_entry_id": entry.entry_id,
+            "success": False,
+            "status": "limit_reached",
+            "appointment": None,
+            "message": "Appointment limit reached or count unavailable. No booking attempted.",
+            "error": None,
+            "warnings": [],
+        }
     constraints = planning_constraints(
         coordinator.data, now, call.data["min_days_from_last_appointment"]
     )
@@ -294,6 +320,7 @@ async def async_booking_helper(call: ServiceCall) -> dict[str, Any]:
                 entry,
                 appointment,
                 spacing=call.data["min_days_from_last_appointment"],
+                max_upcoming=limit,
             )
         )
     notify_result(

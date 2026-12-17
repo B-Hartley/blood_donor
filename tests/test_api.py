@@ -652,6 +652,13 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
                     )
                 self.assertEqual(booking_calls(session), [])
 
+    async def test_final_account_check_enforces_limit_before_submission(self):
+        for item in ({"time": "T0900", "session": {"sessionDate": "2027-01-01"}}, {}):
+            api, session = client(Response(LOGIN), account_with(item))
+            with self.assertRaises(BookingEligibilityError):
+                await api.book_appointment(**BOOKING, max_upcoming=1)
+            self.assertEqual(booking_calls(session), [])
+
     async def test_fresh_future_booking_rechecks_spacing_before_post(self):
         for day in ("2026-12-15", "2026-12-16"):
             earlier = {"status": "B", "time": "T0910", "session": {"sessionDate": day}}
@@ -668,14 +675,14 @@ class ApiBookingTests(unittest.IsolatedAsyncioTestCase):
             )
             if day == "2026-12-15":
                 result = await api.book_appointment(
-                    **BOOKING, min_days_from_last_appointment=1
+                    **BOOKING, min_days_from_last_appointment=1, max_upcoming=2
                 )
                 self.assertEqual(result.status, "confirmed")
                 self.assertEqual(len(booking_calls(session)), 1)
             else:
                 with self.assertRaises(BookingEligibilityError):
                     await api.book_appointment(
-                        **BOOKING, min_days_from_last_appointment=1
+                        **BOOKING, min_days_from_last_appointment=1, max_upcoming=2
                     )
                 self.assertEqual(booking_calls(session), [])
 

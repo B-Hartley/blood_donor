@@ -246,6 +246,27 @@ class PlannerActionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["warnings"], [])
             self.assertEqual(self.api.book_appointment.await_count, int(auto))
 
+    async def test_limit_stops_before_search_and_checks_count(self):
+        for limit in (0, True, 1.5, 21):
+            with self.assertRaises(vol.Invalid):
+                await self.call(max_upcoming=limit)
+        for data in (
+            {"appointments_available": False},
+            {"appointments": [scheduled("2027-03-01")]},
+        ):
+            self.coordinator.data = {**DATA, **data}
+            response = await self.call(max_upcoming=1, auto_book=True)
+            self.assertEqual(response["status"], "limit_reached")
+        self.api.get_sessions.assert_not_awaited()
+        self.api.book_appointment.assert_not_awaited()
+
+    async def test_limit_passed_to_final_preflight_and_calendar_start_has_offset(self):
+        result = await self.call(
+            auto_book=True, max_upcoming=2, target_date="2027-07-07"
+        )
+        self.assertEqual(result["appointment"]["start"], "2027-07-07T12:55:00+01:00")
+        self.assertEqual(self.api.book_appointment.await_args.kwargs["max_upcoming"], 2)
+
     async def test_unknown_history_allows_warning_preview_and_blocks_auto_book(self):
         self.coordinator.data["appointments"] = []
         response = await self.call()

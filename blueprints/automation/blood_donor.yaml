@@ -1,0 +1,188 @@
+blueprint:
+  name: Blood Donor • Plan the next donation
+  domain: automation
+  source_url: https://github.com/B-Hartley/blood_donor/blob/main/blueprints/automation/blood_donor.yaml
+  homeassistant:
+    min_version: "2025.1.0"
+  description: >-
+    Requires Blood Donor v1.9.0 or later. Search one UK venue on the first
+    permitted weekday after a donation credit increase. Run actions manually
+    to preview. Booking needs explicit consent below. Use one automation per
+    account and disable older booking automations before enabling this one.
+    NHS eligibility always applies. The built-in calendar works without setup.
+    Optional notifications and calendar copies can expose appointment details.
+  input:
+    credit:
+      name: Donation Credit sensor
+      description: Select Donation Credit for the account to use. Other sensors will stop the run.
+      selector:
+        entity:
+          filter:
+            domain: sensor
+            integration: blood_donor
+    venue:
+      name: Venue ID
+      description: Copy the venue_id returned by blood_donor.venue_search for your donation type.
+      selector:
+        text:
+    procedure:
+      name: Donation type
+      description: Choose a procedure supported by your account and venue.
+      selector:
+        select:
+          options:
+            - {label: Whole blood, value: WB}
+            - {label: Platelets, value: PLT}
+    spacing:
+      name: Minimum days between appointments
+      description: >-
+        Choose your own spacing in days. Count from the latest upcoming booking
+        or the last known completed donation. This cannot override NHS restrictions.
+      selector:
+        number: {min: 1, max: 365, step: 1, mode: box, unit_of_measurement: days}
+    limit:
+      name: Stop at this many upcoming appointments
+      default: 1
+      selector:
+        number: {min: 1, max: 20, step: 1, mode: box}
+    weekday:
+      name: Preferred weekday
+      default: wednesday
+      selector:
+        select:
+          options: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+    preferred_time:
+      name: Preferred UK time
+      default: "13:00:00"
+      selector:
+        time:
+    tolerance:
+      name: Hours either side of the preferred time
+      description: Use zero for an exact match.
+      default: 1
+      selector:
+        number: {min: 0, max: 12, step: 0.5, unit_of_measurement: h}
+    book:
+      name: Automatically book on credit increase
+      description: Turning this on allows real appointments to be booked without a prompt.
+      default: false
+      selector:
+        boolean:
+    manual_book:
+      name: Also allow real bookings when running manually
+      description: Requires automatic booking above. Leave off for safe manual previews.
+      default: false
+      selector:
+        boolean:
+    destinations:
+      name: Optional notification recipients
+      description: Select notify entities such as Telegram. Leave empty for Home Assistant only.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: notify
+    calendars:
+      name: Optional writable calendars
+      description: >-
+        Copy confirmed bookings to these calendars. Copies are independent and
+        do not follow cancellations or changes. Leave empty for no copies.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            domain: calendar
+            supported_features:
+              - calendar.CalendarEntityFeature.CREATE_EVENT
+    duration:
+      name: Calendar duration in minutes
+      description: Zero uses an estimate of 45 minutes for whole blood or 90 for platelets.
+      default: 0
+      selector:
+        number: {min: 0, max: 300, step: 5, mode: box}
+    event_title:
+      name: Calendar event title
+      default: Appointment
+      selector:
+        text:
+
+mode: single
+triggers:
+  - trigger: state
+    entity_id: !input credit
+    to: null
+actions:
+  - variables:
+      sensor: !input credit
+      allow_booking: !input book
+      allow_manual: !input manual_book
+      recipients: !input destinations
+      copies: !input calendars
+      minutes: !input duration
+      manual: "{{ trigger is not defined or trigger.platform | default(none) is none }}"
+  # Inside actions so Run actions cannot skip the account and consent checks.
+  - condition: template
+    value_template: >-
+      {{ config_entry_id(sensor) and config_entry_attr(config_entry_id(sensor), 'domain') == 'blood_donor'
+         and state_attr(sensor, 'unit_of_measurement') == 'units'
+         and is_number(states(sensor)) }}
+  - condition: template
+    value_template: >-
+      {{ manual or (trigger.platform == 'state' and trigger.from_state is not none
+         and trigger.to_state is not none and is_number(trigger.from_state.state)
+         and is_number(trigger.to_state.state)
+         and trigger.to_state.state | float > trigger.from_state.state | float) }}
+  - action: blood_donor.booking_helper
+    continue_on_error: true
+    data:
+      config_entry_id: "{{ config_entry_id(sensor) }}"
+      venue_id: !input venue
+      procedure_code: !input procedure
+      target_day_of_week: !input weekday
+      target_time: !input preferred_time
+      tolerance_hours: !input tolerance
+      min_days_from_last_appointment: !input spacing
+      max_upcoming: !input limit
+      auto_book: "{{ allow_booking is true and (not manual or allow_manual is true) }}"
+    response_variable: result
+  - variables:
+      outcome: "{{ result.status if result is defined and result is mapping else 'error' }}"
+      message: |-
+        {{ 'Manual run.' if manual else 'Donation credit increased.' }}
+        {% if outcome == 'error' %}
+        No result received. Check your account before retrying.
+        {% else %}
+        {{ result.message }}
+        {% if result.appointment %}
+        {{ result.appointment.date }} at {{ result.appointment.time }} UK time
+        {% endif %}
+        {{ result.warnings | default([]) | join(' ') }}
+        {% endif %}
+  - if: "{{ recipients | count > 0 }}"
+    then:
+      - action: notify.send_message
+        continue_on_error: true
+        target:
+          entity_id: !input destinations
+        data:
+          message: "{{ message }}"
+  - if: "{{ outcome in ['error', 'limit_reached'] }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: Blood Donor
+          message: "{{ message }}"
+  - if: "{{ outcome == 'confirmed' and copies | count > 0 }}"
+    then:
+      - variables:
+          slot: "{{ result.appointment }}"
+          length: "{{ minutes | int or (90 if slot.procedure_code == 'PLT' else 45) }}"
+      - action: calendar.create_event
+        target:
+          entity_id: !input calendars
+        data:
+          summary: !input event_title
+          start_date_time: "{{ slot.start }}"
+          end_date_time: "{{ (as_datetime(slot.start) + timedelta(minutes=length)).isoformat() }}"

@@ -196,6 +196,14 @@ booking_helper:
           max: 12
           step: 0.5
           unit_of_measurement: hours
+    max_upcoming:
+      name: Upcoming appointment limit
+      description: Stop before searching when this many appointments are scheduled or the count is unavailable. Leave empty for no limit.
+      selector:
+        number:
+          min: 1
+          max: 20
+          step: 1
     min_days_from_last_appointment:
       name: Personal spacing preference
       description: Minimum calendar days after the latest upcoming appointment or, if none, the last known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies.

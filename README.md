@@ -6,6 +6,8 @@ and awards, search venues and available slots, and explicitly book an appointmen
 It uses the website's cloud API; a working internet connection and an existing
 Blood Donor account are required. Website changes can affect this integration.
 
+[Plan the next donation with the optional automation blueprint](#booking-blueprint)
+
 ## Requirements and installation
 
 Home Assistant **2025.1.0 or later** is required. Use the latest patched Home
@@ -52,6 +54,11 @@ Copy the repository's `custom_components/blood_donor` directory into
 `<config>/custom_components/blood_donor`, restart Home Assistant, and follow steps
 3–4 above. Configuration is through the UI; YAML account configuration is not
 supported.
+
+### Updating to 1.9.0
+
+Restart Home Assistant after updating. Import the [booking blueprint](#booking-blueprint)
+separately if you want it. Existing automations keep their current behaviour.
 
 ### Updating to 1.8.1
 
@@ -167,7 +174,7 @@ notification. API and validation errors appear in the action/automation trace.
 | `blood_donor.available_appointments` | `venue_id` | `config_entry_id`, `procedure_code` (all), `start_date` (today), `end_date` (90 days after start; maximum range 366 days) |
 | `blood_donor.session_slots` | `session_id`, `session_date` | `config_entry_id`, `procedure_code` (all), `venue_id` (otherwise use this account's matching session cache) |
 | `blood_donor.book_appointment` | `session_id`, `session_date`, `session_time`, `venue_id` | `config_entry_id`, `procedure_code` (provider default) |
-| `blood_donor.booking_helper` | `venue_id` and exactly one of `target_date` or `target_day_of_week` | `config_entry_id`, `target_time` (12:55), `tolerance_hours` (2, range 0–12), `procedure_code` (provider default), `auto_book` (false), `min_days_from_last_appointment` (14 days, range 0–365; personal spacing preference) |
+| `blood_donor.booking_helper` | `venue_id` and exactly one of `target_date` or `target_day_of_week` | `config_entry_id`, `target_time` (12:55), `tolerance_hours` (2, range 0–12), `procedure_code` (provider default), `auto_book` (false), `min_days_from_last_appointment` (14 days, range 0–365; personal spacing preference), `max_upcoming` (optional, 1–20) |
 
 Use `YYYY-MM-DD` dates. `session_date` also accepts the existing ISO-midnight
 format, for example `2027-01-20T00:00:00`. Slot times accept `T1255`, `12:55` or
@@ -265,6 +272,56 @@ deletes its guard. Restoring an older backup, removing or editing the storage fi
 or changing the account entry can lose the protection. The local guard cannot
 guarantee duplicate prevention at the provider. Use the official website to
 confirm bookings or cancel appointments.
+
+## Booking blueprint
+
+[![Import blueprint into Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FB-Hartley%2Fblood_donor%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fblood_donor.yaml)
+
+Requires Blood Donor **v1.9.0 or later**. HACS installs the integration.
+The blueprint is a separate, optional automation template. To import manually,
+open **Settings → Automations & scenes → Blueprints → Import blueprint** and
+paste the [GitHub file link](https://github.com/B-Hartley/blood_donor/blob/main/blueprints/automation/blood_donor.yaml). You can also copy the YAML from
+the release into `/config/blueprints/automation/B-Hartley/blood_donor.yaml`
+and reload automations. Re-import to pick up later blueprint changes.
+
+1. Run `blood_donor.venue_search` for your procedure and copy the desired
+   `venue_id`. Create an automation from **Blood Donor • Plan the next donation**.
+2. Select the **Donation Credit** sensor for the correct account. Its registry
+   entry selects the account even if you renamed the sensor. Choose whole blood
+   or platelets, the venue ID and your minimum spacing in calendar days.
+3. Choose a weekday, UK time and tolerance. The planner checks one date, the
+   first matching weekday on or after both the NHS and personal spacing dates.
+   Set tolerance to zero for an exact time. A credit increase triggers one
+   search. There is no daily retry or recurring reservation.
+4. Set the upcoming appointment limit. The default of one stops the planner
+   while any appointment is scheduled. The optional `max_upcoming` action field
+   returns `limit_reached` before searching if the refreshed count is unavailable
+   or at the limit. A second check immediately before submission blocks a booking
+   if another appointment filled the last place.
+5. Leave both booking switches off and use **Run actions** to preview.
+   **Disable any previous booking automation for that account** before enabling
+   automatic booking. A numeric credit increase can then book a real appointment.
+   Manual runs still preview unless you also enable the manual booking switch.
+
+For example, a platelet donor could choose Wednesdays every 14 days at 13:00,
+and a whole blood donor could choose Saturdays every 112 days at 10:00.
+These are scheduling examples. Follow the provider's guidance for your account.
+
+### Optional notifications and calendar copies
+
+Leave the selectors empty for Home Assistant notifications and the existing
+read-only Blood Donor calendar. Select notify entities such as Telegram to also
+receive results there. Only choose recipients you trust with appointment details.
+A manual run identifies itself without needing a previous credit value.
+
+Select writable calendars to add a separate event **only after confirmation**.
+The planner returns `appointment.start` with a UK time zone offset. The calendar
+title defaults to “Appointment”. Duration defaults to an estimated 45 minutes
+for whole blood or 90 for platelets and can be overridden. The blueprint adds
+no historical events. Copies do not track rescheduling or cancellation. Use the
+built-in calendar for a live view. If a notification or calendar write fails,
+check the NHS account and the automation trace before running again. A booking
+can succeed even if the following action fails.
 
 ## Calendar and automation
 

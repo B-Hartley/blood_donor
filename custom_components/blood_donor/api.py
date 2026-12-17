@@ -19,11 +19,12 @@ from urllib.parse import quote
 import aiohttp
 
 from .booking_journal import BookingJournal, JournalUnavailable
-from .planning import planning_constraints
+from .planning import has_booking_capacity, planning_constraints
 from .utils import (
     appointment_is_active,
     appointment_is_cancelled,
     appointment_start,
+    normalize_account_data,
     provider_identifier,
 )
 from .utils import provider_date as account_date
@@ -685,6 +686,7 @@ class BloodDonorApi:
         venue_id: str,
         procedure_code: str = "",
         min_days_from_last_appointment: int | None = None,
+        max_upcoming: int | None = None,
     ) -> BookingResult:
         """Serialize a single booking submission, preserving ambiguous outcomes.
 
@@ -741,6 +743,10 @@ class BloodDonorApi:
             ):
                 return existing
 
+            if max_upcoming is not None and not has_booking_capacity(
+                normalize_account_data(account), _utcnow(), max_upcoming
+            ):
+                raise BookingEligibilityError()
             start = self._validate_booking_start(
                 account, payload, min_days_from_last_appointment
             )

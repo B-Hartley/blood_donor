@@ -188,6 +188,10 @@
           "name": "Tolerance",
           "description": "Hours before or after the preferred time, limited to the selected date."
         },
+        "max_upcoming": {
+          "name": "Upcoming appointment limit",
+          "description": "Stop before searching when this many appointments are scheduled or the count is unavailable. Leave empty for no limit."
+        },
         "min_days_from_last_appointment": {
           "name": "Personal spacing preference",
           "description": "Minimum calendar days after the latest upcoming appointment or, if none, the last known completed donation. This is a personal preference, not an eligibility rule. Set 0 to disable this preference; provider eligibility still applies."
