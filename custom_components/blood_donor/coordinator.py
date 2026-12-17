@@ -56,15 +56,23 @@ class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         try:
             data = normalize_account_data(await self.api.get_data())
         except AuthenticationError:
-            raise ConfigEntryAuthFailed("Blood Donor authentication failed") from None
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from None
         except CannotConnect as err:
-            raise UpdateFailedUnreachable(err.message) from None
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN, translation_key=err.translation_key
+            ) from None
         except BloodDonorError as err:
-            raise UpdateFailed(err.message) from None
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key=err.translation_key
+            ) from None
         except Exception:
             # HA logs unexpected exceptions with their traceback. Upstream
             # exceptions can include request URLs or personal response fields.
-            raise UpdateFailed("Unexpected Blood Donor update failure") from None
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="unexpected_update"
+            ) from None
 
         awards_were_missing = self.data is not None and self.data["awards"] is None
         if data["awards"] is None and not awards_were_missing:

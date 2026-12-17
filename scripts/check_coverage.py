@@ -18,7 +18,7 @@ def main() -> None:
             failures.append(f"{path} missing from coverage report")
             continue
         percent = record["summary"]["percent_covered"]
-        if path.name == "config_flow.py" and percent < 100:
+        if path.name in {"config_flow.py", "diagnostics.py"} and percent < 100:
             failures.append(f"{path} needs 100% coverage (got {percent:.6g}%)")
         elif percent <= 95:
             failures.append(f"{path} needs over 95% coverage (got {percent:.6g}%)")

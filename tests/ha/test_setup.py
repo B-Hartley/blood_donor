@@ -1,5 +1,6 @@
 """Integration boundaries: real Home Assistant entries, states, and shutdown."""
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -9,8 +10,10 @@ from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 
 from custom_components.blood_donor.api import (
     AuthenticationError,
@@ -144,6 +147,13 @@ async def test_duplicate_legacy_entry_cannot_load_second_account(hass, setup_api
     assert not await hass.config_entries.async_setup(entry.entry_id)
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert not er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    registry = ir.async_get(hass)
+    issue_id = f"duplicate_account_{entry.entry_id}"
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue.translation_key == "duplicate_account"
+    assert not issue.translation_placeholders
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 async def test_changed_provider_identity_rejected(hass, setup_api):
@@ -338,3 +348,64 @@ async def test_expired_login_starts_one_reauth_for_loaded_entry(hass, setup_api)
     assert flow["context"]["entry_id"] == entry.entry_id
     assert flow["step_id"] == "reauth_confirm"
     hass.config_entries.flow.async_abort(flow["flow_id"])
+
+
+async def test_translated_entities_after_platform_setup(hass, setup_api):
+    """Check frontend metadata, rendered units and dates on registered entities."""
+    setup_api.get_data.return_value = {
+        **ACCOUNT,
+        "appointments": [appointment("2099-07-01")],
+    }
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    states = {
+        entity.translation_key: hass.states.get(entity.entity_id) for entity in entities
+    }
+    icons = Path(__file__).parents[2] / "custom_components/blood_donor/icons.json"
+    metadata = json.loads(icons.read_text(encoding="utf-8"))["entity"]
+    assert len(entities) == len(states) == 7
+    for entity in entities:
+        assert entity.translation_key in metadata[entity.domain]
+    assert states["next_appointment"].state == "2099-07-01"
+    assert states["donation_credit"].attributes["unit_of_measurement"] == "units"
+    assert (
+        states["appointments"].attributes["friendly_name"] == "Blood Donor Appointments"
+    )
+    assert (
+        states["total_awards"].attributes["friendly_name"] == "Blood Donor Total Awards"
+    )
+
+
+async def test_diagnostics_allowlist_across_lifecycle(hass, hass_client, setup_api):
+    """Check the data HA actually serves, including failure and unload."""
+    entry = MockConfigEntry(domain=DOMAIN, data=CREDENTIALS, title="PRIVATE_TITLE")
+    entry.add_to_hass(hass)
+    setup_api.get_data.return_value = {
+        **ACCOUNT,
+        "appointments": [appointment("2099-07-01")],
+        "awards": {"awardState": "PRIVATE"},
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    entry.runtime_data.session_cache["PRIVATE"] = {"venue_id": "PRIVATE"}
+    base = {"entry_version": entry.version, "entry_state": "loaded"}
+    assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {
+        **base,
+        "last_update_success": True,
+        "appointments_complete": True,
+        "awards_available": True,
+    }
+    setup_api.get_data.assert_awaited_once()
+    setup_api.get_data.side_effect = RuntimeError("PRIVATE")
+    await entry.runtime_data.async_refresh()
+    assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {
+        **base,
+        "last_update_success": False,
+    }
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await get_diagnostics_for_config_entry(hass, hass_client, entry) == {
+        **base,
+        "entry_state": "not_loaded",
+    }

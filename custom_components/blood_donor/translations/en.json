@@ -16,6 +16,14 @@
           "username": "Email address",
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Update Blood Donor credentials",
+        "description": "Enter the current sign-in details for the same donor account. Your entities and automations will be retained.",
+        "data": {
+          "username": "Email address",
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -28,7 +36,8 @@
     "abort": {
       "already_configured": "This account is already configured",
       "reauth_successful": "Your Blood Donor credentials have been updated.",
-      "unique_id_mismatch": "Sign in with the original donor account."
+      "unique_id_mismatch": "Sign in with the original donor account.",
+      "reconfigure_successful": "Your Blood Donor credentials have been updated."
     }
   },
   "entity": {
@@ -218,6 +227,92 @@
           "description": "Leave empty for the default search."
         }
       }
+    }
+  },
+  "issues": {
+    "duplicate_account": {
+      "title": "Duplicate Blood Donor account",
+      "description": "Two entries refer to the same donor. In Settings → Devices & services → Blood Donor, check which entry owns the entities used in your automations. Keep that entry and remove only the unused duplicate. Removing an entry also deletes its local booking safety record. Verify outstanding bookings on blood.co.uk first. Reload the retained entry if needed."
+    }
+  },
+  "exceptions": {
+    "account_not_found": {
+      "message": "The selected Blood Donor account does not exist."
+    },
+    "account_not_loaded": {
+      "message": "The selected Blood Donor account is not loaded."
+    },
+    "before_eligibility": {
+      "message": "The requested date is before the provider eligibility or personal spacing date."
+    },
+    "booking_eligibility": {
+      "message": "Automatic booking stopped because current eligibility or donation history does not support the selected date. No booking request was sent."
+    },
+    "booking_storage": {
+      "message": "Booking safety record unavailable. No new booking request was sent."
+    },
+    "cannot_connect": {
+      "message": "The Blood Donor service could not be reached. Try again later."
+    },
+    "date_out_of_range": {
+      "message": "The search date is out of range."
+    },
+    "different_account": {
+      "message": "Sign in with the original donor account."
+    },
+    "duplicate_account": {
+      "message": "This donor account is already configured in another entry."
+    },
+    "invalid_auth": {
+      "message": "Blood Donor authentication failed. Sign in again."
+    },
+    "invalid_date_range": {
+      "message": "The search end must be within 366 days after the start."
+    },
+    "invalid_response": {
+      "message": "The Blood Donor service returned an invalid response."
+    },
+    "missing_account_data": {
+      "message": "Blood Donor account data is unavailable."
+    },
+    "missing_eligibility": {
+      "message": "Automatic booking stopped because provider eligibility is unknown. Check your account on blood.co.uk."
+    },
+    "missing_history": {
+      "message": "Automatic booking stopped because completed donation history is unknown. Check your account on blood.co.uk."
+    },
+    "no_accounts": {
+      "message": "No Blood Donor account is configured."
+    },
+    "rate_limited": {
+      "message": "The Blood Donor service is rate limiting requests. Try again later."
+    },
+    "reauth_required": {
+      "message": "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
+    },
+    "refresh_failed": {
+      "message": "Blood Donor account refresh failed."
+    },
+    "refresh_unavailable": {
+      "message": "Blood Donor account data is unavailable after refresh."
+    },
+    "rejected_booking": {
+      "message": "The booking was not accepted. Check the selected slot and your account on blood.co.uk."
+    },
+    "request_failed": {
+      "message": "The Blood Donor request could not be completed."
+    },
+    "select_account": {
+      "message": "Select config_entry_id when more than one Blood Donor account is configured."
+    },
+    "unexpected_update": {
+      "message": "Unexpected Blood Donor update failure."
+    },
+    "unknown_booking": {
+      "message": "The booking outcome is unknown. Check your account on blood.co.uk before any further booking attempt."
+    },
+    "weekday_out_of_range": {
+      "message": "The next eligible date is out of range."
     }
   }
 }

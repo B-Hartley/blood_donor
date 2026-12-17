@@ -102,7 +102,23 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth_confirm(self, user_input=None):
         """Replace credentials only for the original donor account."""
-        entry = self._get_reauth_entry()
+        return await self._async_update_credentials(
+            self._get_reauth_entry(), "reauth_confirm", user_input
+        )
+
+    async def async_step_reconfigure(self, user_input=None):
+        """Allow a credential change before the next account refresh fails."""
+        return await self._async_update_credentials(
+            self._get_reconfigure_entry(), "reconfigure", user_input
+        )
+
+    async def _async_update_credentials(
+        self,
+        entry: config_entries.ConfigEntry,
+        step_id: str,
+        user_input: dict[str, Any] | None,
+    ) -> config_entries.ConfigFlowResult:
+        """Verify donor identity for both recovery and proactive updates."""
         errors = {}
         if user_input is not None:
             donor_id, errors = await self._async_validate(user_input)
@@ -124,11 +140,11 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     entry,
                     unique_id=donor_id,
                     data_updates=user_input,
-                    reason="reauth_successful",
+                    reason="reauth_successful"
+                    if step_id == "reauth_confirm"
+                    else "reconfigure_successful",
                 )
         schema = self.add_suggested_values_to_schema(
             DATA_SCHEMA, {CONF_USERNAME: entry.data[CONF_USERNAME]}
         )
-        return self.async_show_form(
-            step_id="reauth_confirm", data_schema=schema, errors=errors
-        )
+        return self.async_show_form(step_id=step_id, data_schema=schema, errors=errors)

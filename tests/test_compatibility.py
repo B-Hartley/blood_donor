@@ -8,7 +8,53 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "blood_donor"
 
 
+def _exception_keys(node):
+    """Collect literal keys on HA exceptions and the API errors they wrap."""
+    match node:
+        case ast.Assign(
+            targets=[ast.Name(id="translation_key")], value=ast.Constant(value=key)
+        ):
+            yield key
+        case ast.Raise(exc=ast.Call(keywords=keywords)):
+            for arg in keywords:
+                if arg.arg != "translation_key":
+                    continue
+                match arg.value:
+                    case ast.Constant(value=key):
+                        yield key
+                    case ast.IfExp(
+                        body=ast.Constant(value=yes), orelse=ast.Constant(value=no)
+                    ):
+                        yield yes
+                        yield no
+
+
 class SourceCompatibilityTests(unittest.TestCase):
+    def test_translation_resources_and_icons_match(self):
+        strings = json.loads((ROOT / "strings.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            strings,
+            json.loads((ROOT / "translations/en.json").read_text(encoding="utf-8")),
+        )
+        icons = json.loads((ROOT / "icons.json").read_text(encoding="utf-8"))["entity"]
+        self.assertEqual(strings["entity"].keys(), icons.keys())
+        for platform, entities in strings["entity"].items():
+            self.assertEqual(entities.keys(), icons[platform].keys())
+            for key, fields in entities.items():
+                with self.subTest(platform=platform, key=key):
+                    self.assertTrue(fields["name"].strip())
+                    self.assertRegex(
+                        icons[platform][key]["default"], r"^mdi:[a-z0-9-]+$"
+                    )
+
+    def test_exception_translation_keys(self):
+        strings = json.loads((ROOT / "strings.json").read_text(encoding="utf-8"))
+        keys = set()
+        for path in ROOT.glob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                keys.update(_exception_keys(node))
+        self.assertEqual(keys, strings["exceptions"].keys())
+
     def test_no_legacy_connection_classes_or_timeout_dependency(self):
         for path in ROOT.glob("*.py"):
             with self.subTest(path=path.name):

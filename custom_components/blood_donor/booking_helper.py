@@ -10,6 +10,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .availability import available_sessions, slot_summaries
+from .const import DOMAIN
 from .planning import PlanningConstraints, last_completed_donation, planning_constraints
 from .service_helpers import (
     async_api_call,
@@ -117,14 +118,16 @@ def resolve_target_date(data: dict[str, Any], earliest: date) -> date:
         target = data["target_date"]
         if target < earliest:
             raise ServiceValidationError(
-                "The requested date is before the provider eligibility or personal spacing date"
+                translation_domain=DOMAIN, translation_key="before_eligibility"
             )
         return target
     day = DAYS_OF_WEEK[data["target_day_of_week"]]
     try:
         return earliest + timedelta(days=(day - earliest.weekday()) % 7)
     except OverflowError:
-        raise ServiceValidationError("The next eligible date is out of range") from None
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="weekday_out_of_range"
+        ) from None
 
 
 def select_best_slot(
@@ -228,7 +231,9 @@ async def async_booking_helper(call: ServiceCall) -> dict[str, Any]:
     await async_refresh_checked(entry)
     coordinator = entry.runtime_data
     if not isinstance(coordinator.data, dict):
-        raise HomeAssistantError("Blood Donor account data is unavailable")
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="missing_account_data"
+        )
     now = _provider_now()
     constraints = planning_constraints(
         coordinator.data, now, call.data["min_days_from_last_appointment"]
@@ -236,7 +241,10 @@ async def async_booking_helper(call: ServiceCall) -> dict[str, Any]:
     target = resolve_target_date(call.data, constraints.earliest_date)
     if call.data["auto_book"] and not constraints.automatic_booking_allowed:
         raise ServiceValidationError(
-            "Automatic booking is unavailable: " + " ".join(constraints.warnings)
+            translation_domain=DOMAIN,
+            translation_key="missing_eligibility"
+            if constraints.provider_earliest_date is None
+            else "missing_history",
         )
     procedure = call.data["procedure_code"] or coordinator.api.procedure_type or ""
     sessions = await async_api_call(

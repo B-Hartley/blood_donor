@@ -194,3 +194,58 @@ async def test_legacy_reauth_rejects_conflict_with_other_entry(hass, flow_api):
     )
     assert result["reason"] == "already_configured"
     assert entry.unique_id is None
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_reconfigure_preserves_identity_through_failed_login(
+    hass, flow_api, legacy
+):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CREDENTIALS,
+        title="Household",
+        unique_id=None if legacy else "donor-test",
+    )
+    entry.add_to_hass(hass)
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    assert form["step_id"] == "reconfigure"
+    assert CREDENTIALS["password"] not in str(form)
+    flow_api.login.side_effect = AuthenticationError()
+    failed = await hass.config_entries.flow.async_configure(
+        form["flow_id"], CREDENTIALS
+    )
+    assert failed["errors"] == {"base": "invalid_auth"}
+    assert entry.data == CREDENTIALS
+    flow_api.login.side_effect = None
+    updated = {
+        "username": CREDENTIALS["username"] if legacy else "new@example.invalid",
+        "password": "changed",
+    }
+    with patch.object(hass.config_entries, "async_reload", return_value=True) as reload:
+        result = await hass.config_entries.flow.async_configure(
+            form["flow_id"], updated
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.unique_id == "donor-test"
+    assert entry.title == "Household"
+    assert entry.data == updated
+    reload.assert_awaited_once_with(entry.entry_id)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_reconfigure_cannot_switch_account(hass, flow_api, legacy):
+    entry = MockConfigEntry(
+        domain=DOMAIN, data=CREDENTIALS, unique_id=None if legacy else "original"
+    )
+    entry.add_to_hass(hass)
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {**CREDENTIALS, "username": "different@example.invalid"}
+    )
+    assert result["reason"] == "unique_id_mismatch"
+    assert entry.data == CREDENTIALS

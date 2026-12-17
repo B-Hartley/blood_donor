@@ -133,16 +133,18 @@ async def async_resolve_entry(call: ServiceCall) -> BloodDonorConfigEntry:
         entry = hass.config_entries.async_get_entry(requested)
         if entry is None or entry.domain != DOMAIN:
             raise ServiceValidationError(
-                "The selected Blood Donor account does not exist"
+                translation_domain=DOMAIN, translation_key="account_not_found"
             )
     else:
         # An outage must never silently redirect an automation to another donor.
         entries = hass.config_entries.async_entries(DOMAIN)
         if not entries:
-            raise ServiceValidationError("No Blood Donor account is configured")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_accounts"
+            )
         if len(entries) != 1:
             raise ServiceValidationError(
-                "Select config_entry_id when more than one Blood Donor account is configured"
+                translation_domain=DOMAIN, translation_key="select_account"
             )
         entry = entries[0]
 
@@ -150,7 +152,9 @@ async def async_resolve_entry(call: ServiceCall) -> BloodDonorConfigEntry:
         entry.state is not ConfigEntryState.LOADED
         or getattr(entry, "runtime_data", None) is None
     ):
-        raise ServiceValidationError("The selected Blood Donor account is not loaded")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="account_not_loaded"
+        )
     return entry
 
 
@@ -163,14 +167,16 @@ async def async_api_call(
     except AuthenticationError:
         entry.async_start_reauth(hass)
         raise HomeAssistantError(
-            "Blood Donor authentication failed. Reauthenticate the selected account in Settings."
+            translation_domain=DOMAIN, translation_key="reauth_required"
         ) from None
     except BloodDonorError as error:
         # Only the fixed class message is safe, never the upstream exception text.
-        raise HomeAssistantError(type(error).message) from None
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key=type(error).translation_key
+        ) from None
     except Exception:
         raise HomeAssistantError(
-            "The Blood Donor request could not be completed"
+            translation_domain=DOMAIN, translation_key="request_failed"
         ) from None
 
 
@@ -179,10 +185,12 @@ async def async_refresh_checked(entry: BloodDonorConfigEntry) -> None:
     try:
         await entry.runtime_data.async_refresh()
     except Exception:
-        raise HomeAssistantError("Blood Donor account refresh failed") from None
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="refresh_failed"
+        ) from None
     if not entry.runtime_data.last_update_success:
         raise HomeAssistantError(
-            "Blood Donor account data is unavailable after refresh"
+            translation_domain=DOMAIN, translation_key="refresh_unavailable"
         )
 
 
@@ -256,4 +264,9 @@ def raise_for_unconsumed_booking_failure(
 ) -> None:
     """Keep failures visible in automation traces even without a response variable."""
     if not response["success"] and not call.return_response:
-        raise HomeAssistantError(response["message"])
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="rejected_booking"
+            if response["status"] == "rejected"
+            else "unknown_booking",
+        )

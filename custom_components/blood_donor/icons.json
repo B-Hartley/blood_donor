@@ -1,0 +1,29 @@
+{
+  "entity": {
+    "sensor": {
+      "next_appointment": {
+        "default": "mdi:calendar-clock"
+      },
+      "donation_credit": {
+        "default": "mdi:counter"
+      },
+      "total_appointments": {
+        "default": "mdi:calendar-multiple"
+      },
+      "award_state": {
+        "default": "mdi:trophy"
+      },
+      "total_awards": {
+        "default": "mdi:medal"
+      },
+      "next_milestone": {
+        "default": "mdi:flag-checkered"
+      }
+    },
+    "calendar": {
+      "appointments": {
+        "default": "mdi:calendar-heart"
+      }
+    }
+  }
+}

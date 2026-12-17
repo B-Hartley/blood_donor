@@ -32,6 +32,7 @@ from custom_components.blood_donor.services import (
     slot_summaries,
     venue_summaries,
 )
+from tests.translation_helpers import translated_error
 
 
 class ActionTests(unittest.IsolatedAsyncioTestCase):
@@ -120,7 +121,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             "booking_helper",
         ):
             self.assertTrue(self.hass.services.has_service("blood_donor", name))
-        with self.assertRaisesRegex(ServiceValidationError, "No Blood Donor"):
+        with translated_error(self, ServiceValidationError, "No Blood Donor"):
             await self.call("refresh")
 
     async def test_explicit_second_account_for_read_and_booking(self):
@@ -146,14 +147,14 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_omitted_ambiguous_target_fails_before_network(self):
         second = self.add_account("second")
-        with self.assertRaisesRegex(ServiceValidationError, "Select config_entry_id"):
+        with translated_error(self, ServiceValidationError, "Select config_entry_id"):
             await self.call("book_appointment", self.booking_data())
         self.first.runtime_data.api.book_appointment.assert_not_awaited()
         second.runtime_data.api.book_appointment.assert_not_awaited()
 
     async def test_outage_cannot_redirect_an_untargeted_action(self):
         self.add_account("offline").state = ConfigEntryState.SETUP_RETRY
-        with self.assertRaisesRegex(ServiceValidationError, "Select config_entry_id"):
+        with translated_error(self, ServiceValidationError, "Select config_entry_id"):
             await self.call("book_appointment", self.booking_data())
         self.first.runtime_data.api.book_appointment.assert_not_awaited()
         self.assertTrue(
@@ -163,13 +164,13 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
     async def test_unloaded_removed_and_wrong_domain_never_fall_back(self):
         second = self.add_account("second")
         second.state = ConfigEntryState.NOT_LOADED
-        with self.assertRaisesRegex(ServiceValidationError, "not loaded"):
+        with translated_error(self, ServiceValidationError, "not loaded"):
             await self.call("refresh", {"config_entry_id": "second"})
         self.entries.pop("second")
-        with self.assertRaisesRegex(ServiceValidationError, "does not exist"):
+        with translated_error(self, ServiceValidationError, "does not exist"):
             await self.call("refresh", {"config_entry_id": "second"})
         self.entries["second"] = SimpleNamespace(domain="other")
-        with self.assertRaisesRegex(ServiceValidationError, "does not exist"):
+        with translated_error(self, ServiceValidationError, "does not exist"):
             await self.call("refresh", {"config_entry_id": "second"})
         self.first.runtime_data.async_refresh.assert_not_awaited()
 
@@ -299,10 +300,10 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_failure_is_visible_and_auth_starts_reauthentication(self):
         self.first.runtime_data.api.get_sessions.side_effect = CannotConnect()
-        with self.assertRaisesRegex(HomeAssistantError, "could not be reached"):
+        with translated_error(self, HomeAssistantError, "could not be reached"):
             await self.call("available_appointments", {"venue_id": "v"})
         self.first.runtime_data.api.get_sessions.side_effect = AuthenticationError()
-        with self.assertRaisesRegex(HomeAssistantError, "Reauthenticate"):
+        with translated_error(self, HomeAssistantError, "Reauthenticate"):
             await self.call("available_appointments", {"venue_id": "v"})
         self.first.async_start_reauth.assert_called_once_with(self.hass)
 
@@ -330,7 +331,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertNotIn(secret, str(result))
                 self.assertNotIn(secret, self.notify.call_args.args[1])
-        with self.assertRaisesRegex(HomeAssistantError, "outcome is unknown"):
+        with translated_error(self, HomeAssistantError, "outcome is unknown"):
             await self.call(
                 "book_appointment", self.booking_data(), return_response=False
             )
@@ -348,7 +349,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_refresh_failure_does_not_report_success(self):
         self.first.runtime_data.last_update_success = False
-        with self.assertRaisesRegex(HomeAssistantError, "unavailable after refresh"):
+        with translated_error(self, HomeAssistantError, "unavailable after refresh"):
             await self.call("refresh")
 
     async def test_search_results_are_bounded_in_notifications_only(self):
@@ -418,7 +419,7 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             self.first.runtime_data.api.book_appointment.side_effect = error
             with (
                 self.subTest(error=type(error)),
-                self.assertRaisesRegex(HomeAssistantError, message) as raised,
+                translated_error(self, HomeAssistantError, message) as raised,
             ):
                 await self.call("book_appointment", self.booking_data())
             self.assertNotIn("PRIVATE", str(raised.exception))

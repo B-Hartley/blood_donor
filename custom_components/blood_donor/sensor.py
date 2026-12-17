@@ -49,19 +49,17 @@ async def async_setup_entry(
 class BloodDonorBaseSensor(BloodDonorEntity, SensorEntity):
     """A donor sensor with the existing stable entity identity."""
 
-    _unique_id_suffix: str
+    _attr_translation_key: str
 
     def __init__(self, coordinator: BloodDonorDataUpdateCoordinator) -> None:
-        super().__init__(coordinator, self._unique_id_suffix)
+        super().__init__(coordinator, self._attr_translation_key)
 
 
 class BloodDonorNextAppointmentSensor(BloodDonorBaseSensor):
     """The UK calendar date of the current or next appointment."""
 
-    _attr_name = "Next Appointment"
-    _attr_icon = "mdi:calendar-clock"
     _attr_device_class = SensorDeviceClass.DATE
-    _unique_id_suffix = "next_appointment"
+    _attr_translation_key = "next_appointment"
 
     @property
     def available(self) -> bool:
@@ -99,10 +97,8 @@ class BloodDonorNextAppointmentSensor(BloodDonorBaseSensor):
 class BloodDonorDonationCreditSensor(BloodDonorBaseSensor):
     """The provider's donation credit count."""
 
-    _attr_name = "Donation Credit"
-    _attr_icon = "mdi:counter"
     _attr_native_unit_of_measurement = "units"
-    _unique_id_suffix = "donation_credit"
+    _attr_translation_key = "donation_credit"
 
     @property
     def native_value(self) -> int | float | None:
@@ -112,9 +108,7 @@ class BloodDonorDonationCreditSensor(BloodDonorBaseSensor):
 class BloodDonorTotalAppointmentsSensor(BloodDonorBaseSensor):
     """The number of current and future appointments, when the list is complete."""
 
-    _attr_name = "Upcoming Appointments"
-    _attr_icon = "mdi:calendar-multiple"
-    _unique_id_suffix = "total_appointments"
+    _attr_translation_key = "total_appointments"
 
     @property
     def available(self) -> bool:
@@ -165,9 +159,7 @@ class BloodDonorAwardBaseSensor(BloodDonorBaseSensor):
 class BloodDonorAwardStateSensor(BloodDonorAwardBaseSensor):
     """The provider's current award state."""
 
-    _attr_name = "Award State"
-    _attr_icon = "mdi:trophy"
-    _unique_id_suffix = "award_state"
+    _attr_translation_key = "award_state"
 
     @property
     def native_value(self) -> str | None:
@@ -211,9 +203,7 @@ class BloodDonorAwardStateSensor(BloodDonorAwardBaseSensor):
 class BloodDonorTotalAwardsSensor(BloodDonorAwardBaseSensor):
     """The number of awards, without substituting zero for unknown data."""
 
-    _attr_name = "Total Awards"
-    _attr_icon = "mdi:medal"
-    _unique_id_suffix = "total_awards"
+    _attr_translation_key = "total_awards"
 
     @property
     def native_value(self) -> int | None:
@@ -223,9 +213,7 @@ class BloodDonorTotalAwardsSensor(BloodDonorAwardBaseSensor):
 class BloodDonorNextMilestoneSensor(BloodDonorAwardBaseSensor):
     """The next milestone only when credits and the milestone list are known."""
 
-    _attr_name = "Next Milestone"
-    _attr_icon = "mdi:flag-checkered"
-    _unique_id_suffix = "next_milestone"
+    _attr_translation_key = "next_milestone"
 
     def _milestone(self) -> dict[str, Any] | None:
         awards = self.awards_data

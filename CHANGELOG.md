@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.0 — 17 December 2026
+
+- Update sign-in credentials through Reconfigure while keeping the same donor
+  account, entity identifiers and automations.
+- Add a Repairs warning for duplicate accounts and diagnostics limited to
+  operational status. Review Home Assistant metadata before sharing downloads.
+- Use Home Assistant translation resources for entity names, icons and errors.
+  Link the account device to the official donor website.
+- Check translation consistency and require full statement and branch coverage
+  for diagnostics and configuration flows. Document the Gold self-assessment,
+  troubleshooting and a calendar reminder example.
+
 ## 1.6.0 — 14 December 2026
 
 - Require an explicit account for all actions when several accounts are configured,

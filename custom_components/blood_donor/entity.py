@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -25,14 +26,15 @@ class BloodDonorEntity(CoordinatorEntity["BloodDonorDataUpdateCoordinator"]):
         if not isinstance(donor_id, str) or not donor_id:
             raise ValueError("A validated donor identity is required")
         self._attr_unique_id = f"{donor_id}_{unique_id_suffix}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, donor_id)},
-            "name": "Blood Donor",
-            "manufacturer": "Blood.co.uk",
-            "model": "Donor account",
-            # Clear previously displayed donor numbers on registry updates.
-            "serial_number": None,
-        }
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, donor_id)},
+            entry_type=DeviceEntryType.SERVICE,
+            configuration_url="https://my.blood.co.uk/",
+            name="Blood Donor",
+            manufacturer="NHS Blood and Transplant",
+            model="Donor account",
+            serial_number=None,
+        )
 
     @property
     def account_data(self) -> dict[str, Any]:

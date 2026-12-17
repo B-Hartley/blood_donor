@@ -105,10 +105,12 @@ async def async_available_appointments(call: ServiceCall) -> dict[str, Any]:
     try:
         end = call.data.get("end_date") or start + timedelta(days=90)
     except OverflowError:
-        raise ServiceValidationError("The search date is out of range") from None
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="date_out_of_range"
+        ) from None
     if end < start or (end - start).days > 366:
         raise ServiceValidationError(
-            "The search end must be within 366 days after the start"
+            translation_domain=DOMAIN, translation_key="invalid_date_range"
         )
     venue_id = call.data["venue_id"]
     procedure = call.data["procedure_code"]
