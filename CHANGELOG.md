@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 — Unreleased
+## 1.8.0 — 17 December 2026
 
 - Check the integration and bundled API client with strict mypy in CI.
 - Type the account snapshot, login flows and validation boundaries. Keep the
