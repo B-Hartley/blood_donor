@@ -53,6 +53,11 @@ Copy the repository's `custom_components/blood_donor` directory into
 3–4 above. Configuration is through the UI; YAML account configuration is not
 supported.
 
+### Updating to 1.8.0
+
+Restart Home Assistant after updating. There are no new account settings or
+runtime dependencies. Existing entity IDs and booking responses are unchanged.
+
 ### Updating to 1.7.0
 
 Restart Home Assistant after updating. Existing account and entity identifiers
@@ -324,7 +329,7 @@ backups and persistent notifications follow Home Assistant's own retention rules
 
 ## Quality and development
 
-This custom integration targets the applicable [Home Assistant Gold
+This custom integration targets the applicable [Home Assistant Platinum
 requirements](https://contributors.home-assistant.io/core/quality-scale/rules/).
 The [quality checklist](docs/quality-scale.md) records evidence and differences
 from core, including branding and the response format for booking outcomes.
@@ -335,6 +340,7 @@ Install `requirements_test.txt` in a Python 3.14 virtual environment and run:
 ```sh
 python -m py_compile custom_components/blood_donor/*.py
 ruff check custom_components tests scripts
+python -m mypy --strict custom_components/blood_donor
 python -m coverage run -m pytest -q
 python -m coverage report
 python -m coverage json

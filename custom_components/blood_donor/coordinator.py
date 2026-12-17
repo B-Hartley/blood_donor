@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import AuthenticationError, BloodDonorApi, BloodDonorError, CannotConnect
+from .compat import UnreachableError
 from .const import (
     APPOINTMENT_POLL_AFTER,
     APPOINTMENT_POLL_BEFORE,
@@ -21,25 +22,21 @@ from .const import (
     STANDARD_SCAN_INTERVAL,
 )
 from .utils import (
+    AccountSnapshot,
     appointment_end,
     appointment_is_active,
     appointment_start,
     normalize_account_data,
 )
 
-try:
-    from homeassistant.helpers.update_coordinator import UpdateFailedUnreachable
-except ImportError:  # Home Assistant 2025.1
-    UpdateFailedUnreachable = UpdateFailed
-
 _LOGGER = logging.getLogger(__name__)
 
 
-class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[AccountSnapshot]):
     """Keep one validated account snapshot and one cache per config entry."""
 
     def __init__(
-        self, hass: HomeAssistant, api: BloodDonorApi, entry: ConfigEntry
+        self, hass: HomeAssistant, api: BloodDonorApi, entry: "BloodDonorConfigEntry"
     ) -> None:
         self.api = api
         self.session_cache: dict[str, dict[str, Any]] = {}
@@ -52,7 +49,7 @@ class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=STANDARD_SCAN_INTERVAL,
         )
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _async_update_data(self) -> AccountSnapshot:
         try:
             data = normalize_account_data(await self.api.get_data())
         except AuthenticationError:
@@ -60,7 +57,7 @@ class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from None
         except CannotConnect as err:
-            raise UpdateFailedUnreachable(
+            raise UnreachableError(
                 translation_domain=DOMAIN, translation_key=err.translation_key
             ) from None
         except BloodDonorError as err:
@@ -83,7 +80,7 @@ class BloodDonorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return data
 
     @callback
-    def _adjust_update_interval(self, data: dict[str, Any]) -> None:
+    def _adjust_update_interval(self, data: AccountSnapshot) -> None:
         """Wake at the next polling boundary even when the routine poll is later."""
         self._clear_boundary()
         if self._shutdown_requested:

@@ -143,7 +143,7 @@ def _identifier(value: str) -> str:
     return value
 
 
-def _booking_date(value: str) -> str:
+def _booking_date(value: object) -> str:
     """Canonicalize the provider's session date for duplicate checks."""
     day = account_date(value)
     if day is None:
@@ -151,7 +151,7 @@ def _booking_date(value: str) -> str:
     return day.isoformat() + "T00:00:00"
 
 
-def _booking_time(value: str) -> str:
+def _booking_time(value: object) -> str:
     """Canonicalize minute-resolution provider slot times."""
     if not isinstance(value, str):
         raise InvalidResponse()

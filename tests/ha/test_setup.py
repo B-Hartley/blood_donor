@@ -11,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
@@ -38,15 +39,19 @@ ACCOUNT = {
 
 
 @pytest.fixture
-def setup_api():
+def setup_api(hass):
     api = Mock(
         donor_id="donor-test",
         procedure_type="WB",
         get_data=AsyncMock(return_value=ACCOUNT),
         async_stop_bookings=AsyncMock(),
     )
-    with patch("custom_components.blood_donor.BloodDonorApi", return_value=api):
+    with patch(
+        "custom_components.blood_donor.BloodDonorApi", return_value=api
+    ) as client:
         yield api
+        for call in client.call_args_list:
+            assert call.args[0] is async_get_clientsession(hass)
 
 
 async def test_setup_creates_entities_and_backfills_identity_then_unloads(

@@ -1,9 +1,9 @@
 """Configure and reauthenticate a verified Blood Donor account."""
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
-import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -16,7 +16,9 @@ from .api import (
     InvalidResponse,
     RateLimited,
 )
+from .compat import vol
 from .const import DOMAIN
+from .coordinator import BloodDonorConfigEntry
 from .utils import account_title
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,7 +45,7 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _async_validate(
         self, user_input: dict[str, Any]
-    ) -> tuple[str | None, dict]:
+    ) -> tuple[str | None, dict[str, str]]:
         api = BloodDonorApi(
             async_get_clientsession(self.hass),
             user_input[CONF_USERNAME],
@@ -66,9 +68,11 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return api.donor_id, {}
         return None, {"base": error}
 
-    async def async_step_user(self, user_input=None):
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
         """Validate credentials before creating a unique config entry."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
             donor_id, errors = await self._async_validate(user_input)
             if not errors:
@@ -96,17 +100,23 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
         )
 
-    async def async_step_reauth(self, entry_data):
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> config_entries.ConfigFlowResult:
         """Start recovery after the provider rejects stored credentials."""
         return await self.async_step_reauth_confirm()
 
-    async def async_step_reauth_confirm(self, user_input=None):
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
         """Replace credentials only for the original donor account."""
         return await self._async_update_credentials(
             self._get_reauth_entry(), "reauth_confirm", user_input
         )
 
-    async def async_step_reconfigure(self, user_input=None):
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
         """Allow a credential change before the next account refresh fails."""
         return await self._async_update_credentials(
             self._get_reconfigure_entry(), "reconfigure", user_input
@@ -114,12 +124,12 @@ class BloodDonorConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _async_update_credentials(
         self,
-        entry: config_entries.ConfigEntry,
+        entry: BloodDonorConfigEntry,
         step_id: str,
         user_input: dict[str, Any] | None,
     ) -> config_entries.ConfigFlowResult:
         """Verify donor identity for both recovery and proactive updates."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
             donor_id, errors = await self._async_validate(user_input)
             if not errors:

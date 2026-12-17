@@ -30,6 +30,18 @@ def _exception_keys(node):
 
 
 class SourceCompatibilityTests(unittest.TestCase):
+    def test_action_schemas_use_home_assistant_validation(self):
+        from custom_components.blood_donor.compat import vol
+        from custom_components.blood_donor.services import (
+            SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS,
+        )
+
+        # HA date validation failures must use the same exception as the schema.
+        with self.assertRaises(vol.Invalid):
+            SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS(
+                {"venue_id": "test", "start_date": "bad-date"}
+            )
+
     def test_translation_resources_and_icons_match(self):
         strings = json.loads((ROOT / "strings.json").read_text(encoding="utf-8"))
         self.assertEqual(

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 — 17 December 2026
+
+- Check the integration and bundled API client with strict mypy in CI.
+- Type the account snapshot, login flows and validation boundaries. Keep the
+  same entity identifiers, action responses and minimum Home Assistant version.
+- Verify that setup and credential validation use Home Assistant’s shared HTTP
+  session. Document the Platinum self-assessment and custom integration limits.
+
 ## 1.7.0 — 17 December 2026
 
 - Update sign-in credentials through Reconfigure while keeping the same donor

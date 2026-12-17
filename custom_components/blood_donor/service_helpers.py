@@ -10,7 +10,6 @@ from collections.abc import Awaitable, Mapping
 from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any, TypeVar
 
-import voluptuous as vol
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -22,6 +21,7 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import config_validation as cv
 
 from .api import AuthenticationError, BloodDonorError
+from .compat import vol
 from .const import DOMAIN
 from .utils import provider_identifier
 
@@ -44,9 +44,10 @@ def procedure_code(value: Any) -> str:
     """Require a bounded procedure identifier or the explicit default."""
     if value == "":
         return ""
-    if not provider_identifier(value):
+    code = provider_identifier(value)
+    if not code:
         raise vol.Invalid("expected a valid procedure identifier")
-    return value
+    return code
 
 
 def finite_number(value: Any, maximum: float) -> float:

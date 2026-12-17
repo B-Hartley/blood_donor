@@ -3,7 +3,6 @@
 from datetime import timedelta
 from typing import Any
 
-import voluptuous as vol
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -15,6 +14,7 @@ from .booking_helper import (
     SERVICE_SCHEMA_BOOKING_HELPER,
     async_booking_helper,
 )
+from .compat import vol
 from .const import DOMAIN
 from .service_helpers import (
     action_example,
@@ -40,8 +40,10 @@ SERVICE_SESSION_SLOTS = "session_slots"
 SERVICE_BOOK_APPOINTMENT = "book_appointment"
 SERVICE_VENUE_SEARCH = "venue_search"
 
-_TARGET = {vol.Optional("config_entry_id"): non_empty_string}
-_PROCEDURE = {vol.Optional("procedure_code", default=""): procedure_code}
+_TARGET: dict[vol.Marker, object] = {vol.Optional("config_entry_id"): non_empty_string}
+_PROCEDURE: dict[vol.Marker, object] = {
+    vol.Optional("procedure_code", default=""): procedure_code
+}
 SERVICE_SCHEMA_REFRESH = vol.Schema(_TARGET, extra=vol.PREVENT_EXTRA)
 SERVICE_SCHEMA_AVAILABLE_APPOINTMENTS = vol.Schema(
     {
