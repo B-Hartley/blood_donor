@@ -41,14 +41,14 @@ class DependencyAuditTests(unittest.TestCase):
 
     def test_runtime_replacement_must_match_modules_and_reviewed_versions(self):
         with (
-            patch("scripts.audit_dependencies.version", side_effect=["2026.12.2", "3.13.0"]),
+            patch("scripts.audit_dependencies.version", side_effect=["2026.12.3", "3.13.0"]),
             patch("scripts.audit_dependencies.import_module", return_value=object()),
         ):
             self.assertTrue(replacement_active())
         with (
-            patch("scripts.audit_dependencies.version", side_effect=["2026.12.2", "3.13.0"]),
+            patch("scripts.audit_dependencies.version", side_effect=["2026.12.3", "3.13.0"]),
             patch("scripts.audit_dependencies.import_module", side_effect=[object(), object()]),
         ):
             self.assertFalse(replacement_active())
-        with patch("scripts.audit_dependencies.version", return_value="2026.12.3"):
+        with patch("scripts.audit_dependencies.version", return_value="2026.12.4"):
             self.assertFalse(replacement_active())
