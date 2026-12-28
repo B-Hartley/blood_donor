@@ -6,9 +6,9 @@ import sys
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 
-# Exact versions and advisories reviewed on 2026-12-14. A new version or finding
+# Exact versions and advisories reviewed on 2026-12-28. A new version or finding
 # must be reviewed rather than silently inheriting the previous exception.
-HA_VERSION = "2026.12.2"
+HA_VERSION = "2026.12.3"
 ORJSON_VERSION = "3.13.0"
 MITIGATED_IDS = frozenset(
     {"PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"}
