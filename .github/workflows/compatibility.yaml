@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        homeassistant: ["2025.1.0", "2026.12.3"]
+        # Keep the required 2026.12.2 compatibility job alongside the current release.
+        homeassistant: ["2025.1.0", "2026.12.2", "2026.12.3"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Compile integration and run portable regressions with Home Assistant
