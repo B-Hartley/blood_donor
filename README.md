@@ -435,9 +435,16 @@ The [quality checklist](docs/quality-scale.md) records evidence and differences
 from core, including branding and the response format for booking outcomes.
 Home Assistant classifies the integration as custom.
 
-Install `requirements_test.txt` in a Python 3.14 virtual environment and run:
+Install `requirements_test.txt` in a disposable Linux Python 3.14 virtual environment.
+HA 2026.12.3 pins Pillow 13.0.0. CI builds only its ImageMath extension with
+[upstream fix #10641](https://github.com/python-pillow/Pillow/pull/10641).
+The audit still reports CVE-2026-137940 and requires a byte-for-byte match
+with an independent rebuild. Remove this temporary step and its audit check
+when HA includes the patched Pillow release. Never run this in Home Assistant.
+The backport requires bash, curl, patch, GCC and Python development headers.
 
 ```sh
+bash scripts/pillow_backport.sh install
 python -m py_compile custom_components/blood_donor/*.py
 ruff check custom_components tests scripts
 python -m mypy --strict custom_components/blood_donor
