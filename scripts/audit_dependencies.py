@@ -1,14 +1,15 @@
-"""Recheck the test environment without hiding the known HA orjson advisories."""
+"""Recheck the test environment without hiding the upstream advisories."""
 
 import json
 import subprocess
 import sys
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 
-# Exact versions and advisories reviewed on 2026-12-14. A new version or finding
+# Exact versions and advisories reviewed on 2026-12-28. A new version or finding
 # must be reviewed rather than silently inheriting the previous exception.
-HA_VERSION = "2026.12.2"
+HA_VERSION = "2026.12.3"
 ORJSON_VERSION = "3.13.0"
 MITIGATED_IDS = frozenset(
     {"PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"}
@@ -23,6 +24,16 @@ def replacement_active() -> bool:
         return import_module("orjson") is import_module("meteorjson")
     except (ImportError, PackageNotFoundError):
         return False
+
+
+def pillow_backport_active() -> bool:
+    """Require a byte-for-byte match against a fresh build of the pinned fix."""
+    result = subprocess.run(
+        ["bash", str(Path(__file__).with_name("pillow_backport.sh")), "verify"],
+        check=False,
+        timeout=180,
+    )
+    return result.returncode == 0
 
 
 def review_report(report: dict, *, patched_runtime: bool) -> tuple[list[str], list[str]]:
@@ -46,6 +57,13 @@ def review_report(report: dict, *, patched_runtime: bool) -> tuple[list[str], li
                 and name == "orjson"
                 and package_version == ORJSON_VERSION
                 and advisory in MITIGATED_IDS
+            ):
+                mitigated.append(description)
+            elif (
+                name == "pillow"
+                and package_version == "13.0.0"
+                and advisory == "CVE-2026-137940"
+                and pillow_backport_active()
             ):
                 mitigated.append(description)
             else:
@@ -74,7 +92,7 @@ def main() -> int:
         print("Dependency scan incomplete or malformed", file=sys.stderr)
         return 1
     for finding in mitigated:
-        print(f"Verified HA runtime mitigation: {finding}")
+        print(f"Verified test environment mitigation: {finding}")
     for finding in outstanding:
         print(f"Requires review: {finding}", file=sys.stderr)
     print(f"Reviewed metadata findings: {len(mitigated)}; outstanding: {len(outstanding)}")

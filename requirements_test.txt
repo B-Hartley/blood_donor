@@ -1,6 +1,8 @@
-pytest-homeassistant==2026.12.2
+# HA 2026.12 test fixtures require habluetooth.util.recover_adapter.
+habluetooth==7.2.1
+pytest-homeassistant==2026.12.3
 coverage==7.18.0
-ruff==0.17.7
+ruff==0.17.8
 bandit==1.9.4
 pip-audit==2.10.1
 mypy==2.5.0
